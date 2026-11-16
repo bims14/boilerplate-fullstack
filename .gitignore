@@ -1,0 +1,11 @@
+.env
+*.local
+node_modules/
+dist/
+coverage/
+coverage.out
+backend/tmp/
+backend/data/
+frontend/playwright-report/
+frontend/test-results/
+.DS_Store
