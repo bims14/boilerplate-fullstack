@@ -48,11 +48,11 @@ func extractPDF(raw []byte) (text string, err error) {
 	}()
 	reader, err := pdf.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
-		return "", fmt.Errorf("%w: cannot parse PDF: %v", queue.ErrSkipRetry, err)
+		return "", fmt.Errorf("%w: cannot parse PDF: %w", queue.ErrSkipRetry, err)
 	}
 	plain, err := reader.GetPlainText()
 	if err != nil {
-		return "", fmt.Errorf("%w: cannot read PDF text: %v", queue.ErrSkipRetry, err)
+		return "", fmt.Errorf("%w: cannot read PDF text: %w", queue.ErrSkipRetry, err)
 	}
 	b, err := io.ReadAll(io.LimitReader(plain, maxExtractBytes))
 	if err != nil {

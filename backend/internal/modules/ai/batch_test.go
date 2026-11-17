@@ -68,7 +68,7 @@ func runBatch(t *testing.T, e env, prompts []string) (string, error) {
 		return "", err
 	}
 	deadline := time.Now().Add(3 * time.Second)
-	for !(mem.Idle() && repo.job.Terminal()) {
+	for !mem.Idle() || !repo.job.Terminal() {
 		if time.Now().After(deadline) {
 			t.Fatalf("batch job %s did not finish: %+v", job.ID, repo.job)
 		}

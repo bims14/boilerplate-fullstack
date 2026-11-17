@@ -59,7 +59,7 @@ func (s *Stream) heartbeat() {
 		case <-s.ctx.Done():
 			return
 		case <-t.C:
-			s.write([]byte(": ping\n\n"))
+			_ = s.write([]byte(": ping\n\n"))
 		}
 	}
 }

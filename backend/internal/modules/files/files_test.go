@@ -3,6 +3,7 @@ package files
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -111,7 +112,7 @@ func TestUploadStoresUnderServerGeneratedName(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := io.ReadAll(rc)
-	rc.Close()
+	_ = rc.Close()
 	if string(b) != "hello world" {
 		t.Fatalf("content = %q", b)
 	}
@@ -208,7 +209,7 @@ func TestLocalStorageRejectsTraversal(t *testing.T) {
 			t.Errorf("Delete(%q) accepted", key)
 		}
 	}
-	if _, err := st.Open(ctx, "missing.txt"); err != ErrNotExist {
+	if _, err := st.Open(ctx, "missing.txt"); !errors.Is(err, ErrNotExist) {
 		t.Fatalf("missing object: %v", err)
 	}
 	if err := st.Delete(ctx, "missing.txt"); err != nil {
@@ -225,7 +226,7 @@ func multipartBody(t *testing.T, field, filename, content string) (*bytes.Buffer
 		fw, _ := mw.CreateFormFile(field, filename)
 		_, _ = fw.Write([]byte(content))
 	}
-	mw.Close()
+	_ = mw.Close()
 	return &buf, mw.FormDataContentType()
 }
 

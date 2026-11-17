@@ -55,7 +55,7 @@ func TestStreamFormatHeartbeatAndDisconnect(t *testing.T) {
 	if !strings.Contains(got, ": ping") {
 		t.Fatal("no heartbeat")
 	}
-	resp.Body.Close() // client goes away
+	_ = resp.Body.Close() // client goes away
 	select {
 	case <-disconnected:
 	case <-time.After(2 * time.Second):

@@ -2,6 +2,7 @@ package ai
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -96,7 +97,7 @@ func TestOpenAIStreamAssemblesTextAndFragmentedToolCalls(t *testing.T) {
 			`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`,
 			`{"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":9}}`,
 		} {
-			fmt.Fprintf(w, "data: %s\n\n", chunk)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
 		}
 		_, _ = io.WriteString(w, ": keep-alive\n\ndata: [DONE]\n\n")
 	})
@@ -135,7 +136,8 @@ func TestOpenAIErrorsAndRetryClassification(t *testing.T) {
 	for code, wantRetry := range map[int]bool{429: true, 500: true, 503: true, 400: false, 404: false} {
 		status = code
 		_, err := p.Generate(ctx, Request{Messages: []Message{{Role: RoleUser, Content: "x"}}})
-		pe, ok := err.(*ProviderError)
+		var pe *ProviderError
+		ok := errors.As(err, &pe)
 		if !ok || pe.Status != code || pe.Message != "slow down" || retryable(err) != wantRetry {
 			t.Errorf("status %d: err=%v retryable=%v", code, err, retryable(err))
 		}
@@ -165,7 +167,7 @@ func TestOpenAIEmbedBatchesAndKeepsOrder(t *testing.T) {
 		for i := len(input) - 1; i >= 0; i-- { // respond out of order on purpose
 			data = append(data, fmt.Sprintf(`{"index":%d,"embedding":[%d,0.5]}`, i, len(input[i].(string))))
 		}
-		fmt.Fprintf(w, `{"data":[%s],"usage":{"prompt_tokens":%d}}`, strings.Join(data, ","), len(input))
+		_, _ = fmt.Fprintf(w, `{"data":[%s],"usage":{"prompt_tokens":%d}}`, strings.Join(data, ","), len(input))
 	})
 	texts := make([]string, 70)
 	for i := range texts {
@@ -348,7 +350,7 @@ func TestAnthropicStream(t *testing.T) {
 			{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":15}}`},
 			{"message_stop", `{"type":"message_stop"}`},
 		} {
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev[0], ev[1])
+			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev[0], ev[1])
 		}
 	})
 	var deltas []string
@@ -377,7 +379,8 @@ func TestAnthropicErrorsAndReadiness(t *testing.T) {
 		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`)
 	})
 	_, err := p.Generate(ctx, Request{Messages: []Message{{Role: RoleUser, Content: "x"}}})
-	pe, ok := err.(*ProviderError)
+	var pe *ProviderError
+	ok := errors.As(err, &pe)
 	if !ok || pe.Status != 529 || !retryable(err) {
 		t.Fatalf("overloaded must be a retryable provider error: %v", err)
 	}

@@ -59,7 +59,7 @@ func (p *Anthropic) params(req Request) (anthropic.MessageNewParams, error) {
 	if maxTokens <= 0 {
 		maxTokens = 16000
 	}
-	params := anthropic.MessageNewParams{Model: anthropic.Model(p.model), MaxTokens: maxTokens}
+	params := anthropic.MessageNewParams{Model: p.model, MaxTokens: maxTokens}
 	if req.System != "" {
 		params.System = []anthropic.TextBlockParam{{Text: req.System}}
 	}
@@ -153,7 +153,7 @@ func (p *Anthropic) wrap(ctx context.Context, err error) error {
 
 func (p *Anthropic) convert(msg *anthropic.Message) *Response {
 	out := &Response{
-		Model:        string(msg.Model),
+		Model:        msg.Model,
 		Usage:        Usage{InputTokens: int(msg.Usage.InputTokens + msg.Usage.CacheReadInputTokens + msg.Usage.CacheCreationInputTokens), OutputTokens: int(msg.Usage.OutputTokens)},
 		ProviderData: msg.ToParam(),
 	}
@@ -214,7 +214,7 @@ func (p *Anthropic) Stream(ctx context.Context, req Request, onDelta func(string
 		return nil, err
 	}
 	stream := p.client.Messages.NewStreaming(ctx, params)
-	defer stream.Close()
+	defer func() { _ = stream.Close() }()
 	msg := anthropic.Message{}
 	for stream.Next() {
 		event := stream.Current()

@@ -146,7 +146,7 @@ func (w *AsynqWorker) Run(ctx context.Context) error {
 			ctx = WithInfo(ctx, Info{ID: id, Type: t.Type(), Queue: qname, Retry: retried, MaxRetry: maxRetry})
 			err := w.reg.Dispatch(ctx, t.Type(), t.Payload())
 			if errors.Is(err, ErrSkipRetry) {
-				return fmt.Errorf("%v: %w", err, asynq.SkipRetry)
+				return fmt.Errorf("%w: %w", err, asynq.SkipRetry)
 			}
 			return err
 		})

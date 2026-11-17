@@ -44,7 +44,7 @@ func normalize(text string) string {
 						b.WriteByte('\n')
 					}
 				}
-				newlines, space = 0, false
+				newlines = 0
 			} else if space && b.Len() > 0 {
 				b.WriteByte(' ')
 			}

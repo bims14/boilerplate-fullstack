@@ -176,7 +176,7 @@ func (f *Fallback) Enqueue(ctx context.Context, task Task, opts ...Option) (stri
 	if perr == nil {
 		perr = errors.New("no queue backend configured")
 	}
-	return "", fmt.Errorf("%w: %v", ErrUnavailable, perr)
+	return "", fmt.Errorf("%w: %w", ErrUnavailable, perr)
 }
 
 func (f *Fallback) Depth(ctx context.Context) map[string]int {

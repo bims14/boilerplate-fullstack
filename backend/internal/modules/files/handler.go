@@ -54,7 +54,7 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	defer part.Close()
+	defer func() { _ = part.Close() }()
 	f, err := h.svc.Upload(r.Context(), p, part.FileName(), part)
 	if err != nil {
 		return err
@@ -107,7 +107,7 @@ func (h *Handler) content(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	// Always download: never let the browser render user content on our origin.
 	w.Header().Set("Content-Type", f.Mime)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": f.OriginalName}))

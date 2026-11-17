@@ -38,7 +38,7 @@ type Run struct {
 // Decode unmarshals the job payload.
 func (r *Run) Decode(dst any) error {
 	if err := json.Unmarshal(r.Job.Payload, dst); err != nil {
-		return fmt.Errorf("%w: bad payload: %v", queue.ErrSkipRetry, err)
+		return fmt.Errorf("%w: bad payload: %w", queue.ErrSkipRetry, err)
 	}
 	return nil
 }
@@ -187,7 +187,7 @@ func (s *Service) Get(ctx context.Context, p *reqctx.Principal, id uuid.UUID) (J
 }
 
 func (s *Service) List(ctx context.Context, p *reqctx.Principal, f Filter, all bool, pg pagination.Params) ([]Job, int64, error) {
-	if !(all && p.Can(PermReadAny)) {
+	if !all || !p.Can(PermReadAny) {
 		f.OwnerID = &p.UserID
 	}
 	return s.repo.List(ctx, f, pg)

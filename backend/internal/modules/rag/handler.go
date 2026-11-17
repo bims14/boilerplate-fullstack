@@ -27,7 +27,7 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	defer part.Close()
+	defer func() { _ = part.Close() }()
 	doc, err := h.svc.Upload(r.Context(), p, part.FileName(), part, fields["collection"])
 	if err != nil {
 		return err

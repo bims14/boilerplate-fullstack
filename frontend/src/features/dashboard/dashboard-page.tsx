@@ -97,6 +97,11 @@ function MyActivity() {
   const audit = useQuery({
     queryKey: ['me', 'audit', 'recent'],
     queryFn: () => api<Page<AuditEntry>>('/me/audit', { query: { per_page: 8 } }),
+    // Activity changes with every action the user takes: never serve it from the cache.
+    staleTime: 0,
+    refetchOnMount: 'always',
+    // The audit log is written asynchronously through the queue, so a fresh action can lag by a second.
+    refetchInterval: 5_000,
     meta: { silent: true },
   })
   return (

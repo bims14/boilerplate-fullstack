@@ -678,7 +678,7 @@ func TestHTTPStreamEventFormat(t *testing.T) {
 	srv := httptest.NewServer(e.router(e.user, 3))
 	defer srv.Close()
 	res := post(t, srv.URL+"/ai/chat/stream", `{"messages":[{"role":"user","content":"2+2?"}]}`)
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") || res.Header.Get("X-Accel-Buffering") != "no" {
 		t.Fatalf("status=%d headers=%v", res.StatusCode, res.Header)
 	}
@@ -717,7 +717,7 @@ func TestHTTPStreamErrorMidStreamIsAnEvent(t *testing.T) {
 	srv := httptest.NewServer(e.router(e.user, 3))
 	defer srv.Close()
 	res := post(t, srv.URL+"/ai/chat/stream", `{"messages":[{"role":"user","content":"go"}]}`)
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != 200 {
 		t.Fatalf("the stream already started, status must stay 200: %d", res.StatusCode)
 	}
@@ -777,7 +777,7 @@ func TestHTTPStreamClientDisconnectCancelsProvider(t *testing.T) {
 
 	res := post(t, srv.URL+"/ai/chat/stream", `{"messages":[{"role":"user","content":"long"}]}`)
 	<-started
-	res.Body.Close() // the user pressed Stop / closed the tab
+	_ = res.Body.Close() // the user pressed Stop / closed the tab
 	select {
 	case <-cancelled:
 	case <-time.After(3 * time.Second):
@@ -809,10 +809,10 @@ func TestHTTPStreamHeartbeatAndPerUserLimit(t *testing.T) {
 	defer srv.Close()
 	body := `{"messages":[{"role":"user","content":"x"}]}`
 	first := post(t, srv.URL+"/ai/chat/stream", body)
-	defer first.Body.Close()
+	defer func() { _ = first.Body.Close() }()
 	// While the first stream is open the same user cannot open another.
 	second := post(t, srv.URL+"/ai/chat/stream", body)
-	second.Body.Close()
+	_ = second.Body.Close()
 	if second.StatusCode != http.StatusTooManyRequests || second.Header.Get("Retry-After") == "" {
 		t.Fatalf("second concurrent stream: %d", second.StatusCode)
 	}
@@ -824,7 +824,7 @@ func TestHTTPStreamHeartbeatAndPerUserLimit(t *testing.T) {
 		t.Fatalf("%+v", frames)
 	}
 	third := post(t, srv.URL+"/ai/chat/stream", body) // slot released
-	third.Body.Close()
+	_ = third.Body.Close()
 	if third.StatusCode != 200 {
 		t.Fatalf("slot must be released after the stream ends: %d", third.StatusCode)
 	}

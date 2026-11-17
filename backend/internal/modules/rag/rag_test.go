@@ -482,7 +482,7 @@ func TestOneWorkerPerDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer held.Release(ctx)
+	defer func() { _ = held.Release(ctx) }()
 	run := &jobs.Run{}
 	_ = run
 	err = lock.With(ctx, locker, "rag:doc:"+doc.ID.String(), time.Second, func(context.Context) error { return nil })

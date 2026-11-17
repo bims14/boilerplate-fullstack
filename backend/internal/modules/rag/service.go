@@ -162,7 +162,7 @@ func (s *Service) process(ctx context.Context, id uuid.UUID, run *jobs.Run) (int
 		return 0, fmt.Errorf("%w: source file is missing", queue.ErrSkipRetry)
 	}
 	text, err := ExtractText(f.OriginalName, rc)
-	rc.Close()
+	_ = rc.Close()
 	if err != nil {
 		return 0, err
 	}
@@ -215,7 +215,7 @@ func (s *Service) Get(ctx context.Context, p *reqctx.Principal, id uuid.UUID) (D
 
 func (s *Service) List(ctx context.Context, p *reqctx.Principal, collection string, all bool, pg pagination.Params) ([]Document, int64, error) {
 	var owner *uuid.UUID
-	if !(all && p.Can(PermManageAny)) {
+	if !all || !p.Can(PermManageAny) {
 		owner = &p.UserID
 	}
 	return s.repo.List(ctx, owner, collection, pg)
@@ -231,7 +231,7 @@ func (s *Service) Delete(ctx context.Context, p *reqctx.Principal, id uuid.UUID)
 	}
 	if doc.FileID != nil {
 		if f, rc, err := s.files.OpenInternal(ctx, *doc.FileID); err == nil {
-			rc.Close()
+			_ = rc.Close()
 			_ = s.files.DeleteInternal(ctx, f)
 		}
 	}

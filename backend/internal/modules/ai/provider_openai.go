@@ -189,7 +189,7 @@ func (p *OpenAICompat) post(ctx context.Context, path string, body any) (*http.R
 		return nil, &ProviderError{Provider: p.Name(), Message: err.Error()}
 	}
 	if res.StatusCode >= 300 {
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		raw, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 		var e struct {
 			Error struct {
@@ -238,7 +238,7 @@ func (p *OpenAICompat) Generate(ctx context.Context, req Request) (*Response, er
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	var body oaResponse
 	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
 		return nil, &ProviderError{Provider: p.Name(), Message: "invalid response: " + err.Error()}
@@ -271,7 +271,7 @@ func (p *OpenAICompat) Stream(ctx context.Context, req Request, onDelta func(str
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 
 	out := &Response{Model: p.model, FinishReason: "stop"}
 	var text strings.Builder
@@ -391,7 +391,7 @@ func (p *OpenAICompat) Embed(ctx context.Context, texts []string) ([][]float32, 
 			Usage *oaUsage `json:"usage"`
 		}
 		err = json.NewDecoder(res.Body).Decode(&body)
-		res.Body.Close()
+		_ = res.Body.Close()
 		if err != nil || len(body.Data) != len(batch) {
 			return nil, usage, &ProviderError{Provider: p.Name(), Status: 502, Message: "invalid embeddings response"}
 		}

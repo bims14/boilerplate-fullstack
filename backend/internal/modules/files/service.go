@@ -160,7 +160,7 @@ func (s *Service) Get(ctx context.Context, p *reqctx.Principal, id uuid.UUID) (F
 
 func (s *Service) List(ctx context.Context, p *reqctx.Principal, all bool, pg pagination.Params) ([]File, int64, error) {
 	var owner *uuid.UUID
-	if !(all && p.Can(PermManageAny)) {
+	if !all || !p.Can(PermManageAny) {
 		owner = &p.UserID
 	}
 	return s.repo.List(ctx, owner, pg)
