@@ -24,8 +24,11 @@ build: ## Build all binaries into ./tmp
 test: ## Unit and handler tests (no Docker needed)
 	go test ./... -race -count=1
 
+# Colima exposes its socket outside /var/run; testcontainers needs to know both paths.
+COLIMA_SOCK := $(HOME)/.colima/default/docker.sock
 test-integration: ## Integration tests with testcontainers (needs Docker)
-	go test ./... -tags=integration -race -count=1 -timeout 10m
+	$(if $(wildcard $(COLIMA_SOCK)),DOCKER_HOST=unix://$(COLIMA_SOCK) TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock TESTCONTAINERS_RYUK_DISABLED=true) \
+	go test ./internal/integration/... -tags=integration -race -count=1 -timeout 10m
 
 cover: ## Coverage report for services
 	go test ./internal/... -coverprofile=coverage.out -count=1

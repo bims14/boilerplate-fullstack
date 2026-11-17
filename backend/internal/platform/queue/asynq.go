@@ -84,6 +84,9 @@ type AsynqWorker struct {
 	reg         *Registry
 	concurrency int
 	backoff     func(retry int) time.Duration
+	// scheduleEvery is how often delayed and retrying tasks are moved to the
+	// ready queue (asynq default: 5s). Retries cannot start sooner than this.
+	scheduleEvery time.Duration
 }
 
 func NewAsynqWorker(rc *redisx.Client, reg *Registry, concurrency int) *AsynqWorker {
@@ -92,6 +95,9 @@ func NewAsynqWorker(rc *redisx.Client, reg *Registry, concurrency int) *AsynqWor
 
 // SetBackoff overrides the retry delay (tests).
 func (w *AsynqWorker) SetBackoff(fn func(retry int) time.Duration) { w.backoff = fn }
+
+// SetScheduleInterval overrides how often delayed/retry tasks are picked up (tests).
+func (w *AsynqWorker) SetScheduleInterval(d time.Duration) { w.scheduleEvery = d }
 
 type slogAdapter struct{}
 
@@ -114,10 +120,11 @@ func (w *AsynqWorker) Run(ctx context.Context) error {
 			continue
 		}
 		srv := asynq.NewServerFromRedisClient(w.rc.RDB, asynq.Config{
-			Concurrency:     w.concurrency,
-			Queues:          Priorities,
-			Logger:          slogAdapter{},
-			ShutdownTimeout: 20 * time.Second,
+			Concurrency:              w.concurrency,
+			Queues:                   Priorities,
+			Logger:                   slogAdapter{},
+			ShutdownTimeout:          20 * time.Second,
+			DelayedTaskCheckInterval: w.scheduleEvery,
 			RetryDelayFunc: func(n int, _ error, _ *asynq.Task) time.Duration {
 				return w.backoff(n)
 			},
