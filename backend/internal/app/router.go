@@ -12,6 +12,7 @@ import (
 	"boilerplate/internal/modules/files"
 	"boilerplate/internal/modules/items"
 	"boilerplate/internal/modules/jobs"
+	"boilerplate/internal/modules/mcp"
 	"boilerplate/internal/modules/permissions"
 	"boilerplate/internal/modules/users"
 	"boilerplate/internal/platform/httpx"
@@ -28,6 +29,7 @@ type handlers struct {
 	files       *files.Handler
 	jobs        *jobs.Handler
 	ai          *ai.Handler
+	mcp         *mcp.Handler
 }
 
 func (a *App) buildHandlers() {

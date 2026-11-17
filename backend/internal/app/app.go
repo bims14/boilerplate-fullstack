@@ -21,6 +21,7 @@ import (
 	"boilerplate/internal/modules/health"
 	"boilerplate/internal/modules/items"
 	"boilerplate/internal/modules/jobs"
+	"boilerplate/internal/modules/mcp"
 	"boilerplate/internal/modules/permissions"
 	"boilerplate/internal/modules/users"
 	"boilerplate/internal/platform/cache"
@@ -64,6 +65,7 @@ type App struct {
 	Files       *files.Service
 	Tools       *tools.Registry
 	AI          *ai.Service
+	MCP         *mcp.Service
 
 	handlers handlers
 	closers  []func()

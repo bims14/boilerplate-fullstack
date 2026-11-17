@@ -11,10 +11,12 @@ help: ## Show targets
 
 dev: .env ## Run the API with hot reload (needs `make infra` in the repo root)
 	@test -x $(GOBIN)/air || go install github.com/air-verse/air@latest
-	$(GOBIN)/air
+	go build -o ./tmp/mcp-demo ./cmd/mcp-demo
+	PATH="$(CURDIR)/tmp:$$PATH" $(GOBIN)/air
 
 worker: .env ## Run the queue worker
-	go run ./cmd/worker
+	go build -o ./tmp/mcp-demo ./cmd/mcp-demo
+	PATH="$(CURDIR)/tmp:$$PATH" go run ./cmd/worker
 
 build: ## Build all binaries into ./tmp
 	go build -o ./tmp/ ./cmd/...
