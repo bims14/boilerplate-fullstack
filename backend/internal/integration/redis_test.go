@@ -184,12 +184,16 @@ func TestRedisLocks(t *testing.T) {
 
 	// Expiry: a stale owner cannot release or extend the new owner's lock.
 	short := uniq("short")
-	old, _ := locker.Acquire(ctx, short, 150*time.Millisecond)
-	time.Sleep(300 * time.Millisecond)
-	fresh, err := locker.Acquire(ctx, short, time.Minute)
+	old, err := locker.Acquire(ctx, short, 150*time.Millisecond)
 	if err != nil {
-		t.Fatalf("expired lock must be free: %v", err)
+		t.Fatal(err)
 	}
+	// Expiry is measured by Redis' own clock, which can lag the host's inside a busy VM: wait, do not guess.
+	var fresh lock.Lock
+	eventually(t, "the expired lock to become free", func() bool {
+		fresh, err = locker.Acquire(ctx, short, time.Minute)
+		return err == nil
+	})
 	if err := old.Release(ctx); !errors.Is(err, lock.ErrNotHeld) {
 		t.Fatalf("stale owner released a foreign lock: %v", err)
 	}

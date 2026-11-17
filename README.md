@@ -158,7 +158,7 @@ SSE работает за балансировщиком: буферизация
 | E2E (Playwright) | регистрация → CRUD → чат (с локальным и MCP tool) → выход, 403, админ-страницы, API недоступен |
 | Smoke / Load | `make smoke`, `make load` |
 
-Покрытие backend (unit + integration): 83,8% по строкам кода без сгенерированного sqlc; все модули выше 66%, сервисы в основном 75–95%.
+Покрытие backend (unit + integration, без сгенерированного sqlc): 84,6% по строкам; каждый модуль не ниже 73%. Измерение: `go test ./internal/... -tags=integration -coverpkg=./internal/... -coverprofile=c.out` (нужен Docker).
 CI (GitHub Actions) — отдельные jobs backend и frontend с фильтром по путям и общий e2e-job на поднятом compose.
 
 ## Как добавлять фичи

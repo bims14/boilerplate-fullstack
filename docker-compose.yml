@@ -59,6 +59,11 @@ services:
     <<: *backend
     profiles: [backend]
     command: ["worker"]
+    # The API applies migrations on start; on an empty database the worker must wait for it.
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+      api: { condition: service_healthy }
     environment:
       <<: *backend-env
       WORKER_EMBEDDED: "false"
