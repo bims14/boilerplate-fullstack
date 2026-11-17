@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"boilerplate/internal/modules/ai"
 	"boilerplate/internal/modules/audit"
 	"boilerplate/internal/modules/auth"
 	"boilerplate/internal/modules/files"
@@ -26,6 +27,7 @@ type handlers struct {
 	items       *items.Handler
 	files       *files.Handler
 	jobs        *jobs.Handler
+	ai          *ai.Handler
 }
 
 func (a *App) buildHandlers() {

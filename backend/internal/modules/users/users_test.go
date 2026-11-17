@@ -117,7 +117,7 @@ func (r *fakeRepo) IsLastActiveAdmin(_ context.Context, id uuid.UUID) (bool, err
 // plainHasher stands in for Argon2id: the contract, not the algorithm, is under test here.
 type plainHasher struct{}
 
-func (plainHasher) Hash(p string) (string, error)         { return "h:" + p, nil }
+func (plainHasher) Hash(p string) (string, error)          { return "h:" + p, nil }
 func (plainHasher) Verify(p, encoded string) (bool, error) { return "h:"+p == encoded, nil }
 
 type invalidator struct{ ids []uuid.UUID }

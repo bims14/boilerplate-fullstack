@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	dbfs "boilerplate/db"
+	"boilerplate/internal/modules/ai"
 	"boilerplate/internal/modules/audit"
 	"boilerplate/internal/modules/auth"
 	"boilerplate/internal/modules/files"
@@ -32,6 +33,7 @@ import (
 	"boilerplate/internal/platform/ratelimit"
 	"boilerplate/internal/platform/redisx"
 	"boilerplate/internal/platform/sse"
+	"boilerplate/internal/shared/tools"
 )
 
 type App struct {
@@ -60,6 +62,8 @@ type App struct {
 	Jobs        *jobs.Service
 	Items       *items.Service
 	Files       *files.Service
+	Tools       *tools.Registry
+	AI          *ai.Service
 
 	handlers handlers
 	closers  []func()
