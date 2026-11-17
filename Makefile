@@ -60,8 +60,8 @@ gen: ## Regenerate sqlc code and frontend API types from docs/openapi.yaml
 smoke: ## End-to-end smoke test against a running stack
 	API_URL=$(API_URL) ./scripts/smoke.sh
 
-load: ## k6 load scenarios against a running stack
-	API_URL=$(API_URL) ./deploy/k6/run.sh
+load: ## k6 load scenarios against a running stack (see deploy/k6/RESULTS.md)
+	API_URL=$(API_URL) SCENARIOS="$(SCENARIOS)" ./deploy/k6/run.sh
 
 logs: ## Tail logs
 	$(COMPOSE) $(ALL) logs -f --tail=100

@@ -109,7 +109,8 @@ export type RequestOptions = {
 }
 
 export function buildUrl(path: string, query?: RequestOptions['query']) {
-  const url = new URL(API_BASE + path)
+  // An empty VITE_API_URL means "same origin" (frontend and API behind one proxy).
+  const url = new URL(API_BASE + path, window.location.origin)
   for (const [k, v] of Object.entries(query ?? {})) {
     if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v))
   }
