@@ -18,6 +18,7 @@ import (
 	"boilerplate/internal/modules/jobs"
 	"boilerplate/internal/modules/permissions"
 	"boilerplate/internal/modules/rag"
+	"boilerplate/internal/modules/users"
 	"boilerplate/internal/shared/apperr"
 	"boilerplate/internal/shared/pagination"
 )
@@ -381,5 +382,94 @@ func TestAIUsageRepository(t *testing.T) {
 	}
 	if n, _ := repo.TokensSince(ctx, u.ID, time.Now().Add(time.Hour)); n != 0 {
 		t.Fatal("window start must be respected")
+	}
+}
+
+func TestUsersRepository(t *testing.T) {
+	repo := users.NewRepository(pool)
+	prepo := permissions.NewRepository(pool)
+	if err := prepo.Sync(ctx, []permissions.Def{{Name: "x:y"}}); err != nil {
+		t.Fatal(err)
+	}
+	u := newUser(t)
+	got, err := repo.Get(ctx, u.ID)
+	if err != nil || got.Email != u.Email || !got.IsActive || got.Roles == nil {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := repo.Get(ctx, uuid.New()); !apperr.Is(err, "not_found") {
+		t.Fatalf("%v", err)
+	}
+	if h, _ := repo.PasswordHash(ctx, u.ID); h != "hash" {
+		t.Fatalf("hash: %q", h)
+	}
+	if err := repo.UpdatePassword(ctx, u.ID, "new-hash"); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := repo.PasswordHash(ctx, u.ID); h != "new-hash" {
+		t.Fatalf("hash: %q", h)
+	}
+	if n, err := repo.UpdateName(ctx, u.ID, "Renamed"); err != nil || n.Name != "Renamed" {
+		t.Fatalf("%+v %v", n, err)
+	}
+	off, name := false, "Admin edit"
+	if a, err := repo.AdminUpdate(ctx, u.ID, &name, &off); err != nil || a.IsActive || a.Name != "Admin edit" {
+		t.Fatalf("%+v %v", a, err)
+	}
+	if a, _ := repo.AdminUpdate(ctx, u.ID, nil, nil); a.Name != "Admin edit" || a.IsActive {
+		t.Fatalf("nil fields must keep their values: %+v", a)
+	}
+	// Search and pagination.
+	tag := uniq("needle")
+	for i := 0; i < 3; i++ {
+		if _, err := auth.NewRepository(pool).CreateUser(ctx, tag+string(rune('a'+i))+"@example.com", "h", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, total, err := repo.List(ctx, tag, pagination.Params{Page: 1, PerPage: 2})
+	if err != nil || total != 3 || len(list) != 2 {
+		t.Fatalf("%d %d %v", total, len(list), err)
+	}
+
+	// Last-admin guard works on real role data.
+	adminRole, _ := prepo.ListRoles(ctx)
+	var adminID uuid.UUID
+	for _, r := range adminRole {
+		if r.Name == permissions.RoleAdmin {
+			adminID = r.ID
+		}
+	}
+	if adminID == uuid.Nil {
+		t.Fatal("admin role missing")
+	}
+	only := newUser(t)
+	if _, err := pool.Exec(ctx, `DELETE FROM user_roles WHERE role_id = $1`, adminID); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepo.SetUserRoles(ctx, only.ID, []uuid.UUID{adminID}); err != nil {
+		t.Fatal(err)
+	}
+	if last, err := repo.IsLastActiveAdmin(ctx, only.ID); err != nil || !last {
+		t.Fatalf("sole admin: %v %v", last, err)
+	}
+	second := newUser(t)
+	_ = prepo.SetUserRoles(ctx, second.ID, []uuid.UUID{adminID})
+	if last, _ := repo.IsLastActiveAdmin(ctx, only.ID); last {
+		t.Fatal("with two admins neither is the last")
+	}
+	if last, _ := repo.IsLastActiveAdmin(ctx, u.ID); last {
+		t.Fatal("a non-admin is never the last admin")
+	}
+	if err := repo.RevokeSessions(ctx, only.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Delete(ctx, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Delete(ctx, second.ID); !apperr.Is(err, "not_found") {
+		t.Fatalf("%v", err)
+	}
+	// The dev seed admin must keep working for the other tests that share this database.
+	if _, err := pool.Exec(ctx, `INSERT INTO user_roles (user_id, role_id) SELECT id, $1 FROM users WHERE email = 'admin@local.dev' ON CONFLICT DO NOTHING`, adminID); err != nil {
+		t.Fatal(err)
 	}
 }

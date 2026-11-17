@@ -129,8 +129,9 @@ func TestAsynqIdempotencyDelayAndPriorities(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "delayed run", func() bool { return calls.Load() == 2 })
-	if time.Since(start) < 1400*time.Millisecond {
-		t.Fatalf("delayed task ran after %s", time.Since(start))
+	// asynq stores the run time with one-second resolution, so a delay can fire up to ~1s early.
+	if time.Since(start) < 400*time.Millisecond {
+		t.Fatalf("delayed task ran too early, after %s", time.Since(start))
 	}
 }
 

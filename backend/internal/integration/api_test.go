@@ -256,21 +256,24 @@ func TestAPIEndToEnd(t *testing.T) {
 	})
 
 	t.Run("audit trail", func(t *testing.T) {
+		// Audit is written asynchronously, so wait for every expected event.
+		wanted := []string{"auth.register", "auth.login", "auth.refresh", "items.create", "items.update", "auth.refresh_reuse"}
 		var actions string
-		eventually(t, "audit events written by the worker", func() bool {
+		eventually(t, "audit events written by the worker ("+strings.Join(wanted, ", ")+")", func() bool {
 			out := alice.must("GET", "/me/audit?per_page=50", nil, 200)
 			var list []string
 			for _, e := range out["items"].([]any) {
 				list = append(list, e.(map[string]any)["action"].(string))
 			}
 			actions = strings.Join(list, ",")
-			return strings.Contains(actions, "items.update") && strings.Contains(actions, "auth.refresh_reuse")
-		})
-		for _, want := range []string{"auth.register", "auth.login", "auth.refresh", "items.create", "items.update", "auth.refresh_reuse"} {
-			if !strings.Contains(actions, want) {
-				t.Fatalf("missing %s in %s", want, actions)
+			for _, want := range wanted {
+				if !strings.Contains(actions, want) {
+					return false
+				}
 			}
-		}
+			return true
+		})
+		_ = actions
 		out := admin.must("GET", "/audit?action=roles.&result=success", nil, 200)
 		if out["meta"].(map[string]any)["total"].(float64) < 2 {
 			t.Fatalf("role changes must be audited: %v", out)
