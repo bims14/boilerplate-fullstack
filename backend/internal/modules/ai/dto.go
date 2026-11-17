@@ -12,6 +12,8 @@ import (
 
 const (
 	PermUse = "ai:use"
+	// PermRAGRead is owned by the rag module; chat checks it for use_rag.
+	PermRAGRead = "rag:read"
 
 	TaskBatch = "ai.batch"
 

@@ -469,9 +469,15 @@ func TestRAGContextAndCitations(t *testing.T) {
 	e := newEnv(Options{}, text("28 days [1]"))
 	req := ask("how long is vacation?")
 	req.UseRAG = true
-	if _, err := e.svc.Prepare(ctx, e.user, req); !apperr.Is(err, "rag_disabled") {
+	withRAG := reqctx.NewPrincipal(e.user.UserID, e.user.Email, PermUse, PermRAGRead)
+	if _, err := e.svc.Prepare(ctx, withRAG, req); !apperr.Is(err, "rag_disabled") {
 		t.Fatalf("use_rag without RAG: %v", err)
 	}
+	e.svc.SetRetriever(fakeRetriever{})
+	if _, err := e.svc.Prepare(ctx, e.user, req); !apperr.Is(err, "forbidden") {
+		t.Fatalf("use_rag without rag:read: %v", err)
+	}
+	e.user = reqctx.NewPrincipal(e.user.UserID, e.user.Email, PermUse, PermRAGRead)
 	e.svc.SetRetriever(fakeRetriever{[]Citation{{DocumentName: "handbook.md", Content: "Vacation is 28 days.", Snippet: "Vacation is 28 days.", Score: 0.9}}})
 	pre, err := e.svc.Prepare(ctx, e.user, req)
 	if err != nil {

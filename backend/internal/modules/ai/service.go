@@ -276,6 +276,9 @@ func (s *Service) Prepare(ctx context.Context, p *reqctx.Principal, in ChatReque
 		pre.req.Messages = append(pre.req.Messages, Message{Role: m.Role, Content: m.Content})
 	}
 	if in.UseRAG {
+		if !p.Can(PermRAGRead) {
+			return nil, apperr.MissingPermission(PermRAGRead)
+		}
 		if s.retriever == nil {
 			return nil, apperr.Unavailable("rag_disabled", "RAG is disabled; set RAG_ENABLED=true")
 		}

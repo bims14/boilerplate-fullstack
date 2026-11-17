@@ -23,6 +23,7 @@ import (
 	"boilerplate/internal/modules/jobs"
 	"boilerplate/internal/modules/mcp"
 	"boilerplate/internal/modules/permissions"
+	"boilerplate/internal/modules/rag"
 	"boilerplate/internal/modules/users"
 	"boilerplate/internal/platform/cache"
 	"boilerplate/internal/platform/config"
@@ -66,6 +67,7 @@ type App struct {
 	Tools       *tools.Registry
 	AI          *ai.Service
 	MCP         *mcp.Service
+	RAG         *rag.Service
 
 	handlers handlers
 	closers  []func()

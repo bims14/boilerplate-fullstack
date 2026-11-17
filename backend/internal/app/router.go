@@ -14,6 +14,7 @@ import (
 	"boilerplate/internal/modules/jobs"
 	"boilerplate/internal/modules/mcp"
 	"boilerplate/internal/modules/permissions"
+	"boilerplate/internal/modules/rag"
 	"boilerplate/internal/modules/users"
 	"boilerplate/internal/platform/httpx"
 	mw "boilerplate/internal/platform/middleware"
@@ -30,6 +31,7 @@ type handlers struct {
 	jobs        *jobs.Handler
 	ai          *ai.Handler
 	mcp         *mcp.Handler
+	rag         *rag.Handler
 }
 
 func (a *App) buildHandlers() {

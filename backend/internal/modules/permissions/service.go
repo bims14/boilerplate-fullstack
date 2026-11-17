@@ -2,11 +2,14 @@ package permissions
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -49,6 +52,10 @@ type Service struct {
 	locker  lock.Locker
 	audit   audit.Recorder
 	catalog []Def
+	// epoch is a fingerprint of the code catalog. It is part of the shared
+	// cache key, so a release that adds or removes permissions never reads
+	// entries cached by the previous release.
+	epoch string
 }
 
 func NewService(repo Repository, shared cache.Cache, ps pubsub.PubSub, locker lock.Locker, rec audit.Recorder) *Service {
@@ -72,6 +79,13 @@ func (s *Service) Sync(ctx context.Context) error {
 	if err := s.repo.Sync(ctx, s.catalog); err != nil {
 		return err
 	}
+	names := make([]string, 0, len(s.catalog))
+	for _, d := range s.catalog {
+		names = append(names, d.Name+"="+strings.Join(d.DefaultRoles, "+"))
+	}
+	sort.Strings(names)
+	sum := sha256.Sum256([]byte(strings.Join(names, ",")))
+	s.epoch = hex.EncodeToString(sum[:6])
 	s.InvalidateAll(ctx)
 	return nil
 }
@@ -91,17 +105,17 @@ func (s *Service) Run(ctx context.Context) {
 				continue
 			}
 			for _, id := range ids {
-				s.local.Delete(ctx, key(id))
+				s.local.Delete(ctx, s.key(id))
 			}
 		}
 	}
 }
 
-func key(userID string) string { return "perms:" + userID }
+func (s *Service) key(userID string) string { return "perms:" + s.epoch + ":" + userID }
 
 // Effective returns the user's permissions: local cache → Redis → database.
 func (s *Service) Effective(ctx context.Context, userID uuid.UUID) (map[string]struct{}, error) {
-	k := key(userID.String())
+	k := s.key(userID.String())
 	if b, ok := s.local.Get(ctx, k); ok {
 		return decodeSet(b), nil
 	}
@@ -138,7 +152,7 @@ func (s *Service) Invalidate(ctx context.Context, userIDs ...uuid.UUID) {
 	keys := make([]string, len(userIDs))
 	for i, id := range userIDs {
 		ids[i] = id.String()
-		keys[i] = key(ids[i])
+		keys[i] = s.key(ids[i])
 	}
 	s.shared.Delete(ctx, keys...)
 	s.local.Delete(ctx, keys...)

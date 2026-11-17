@@ -324,6 +324,28 @@ func TestSyncKeepsOperatorChangesAndAddsNewPermissions(t *testing.T) {
 	}
 }
 
+func TestCatalogChangeDoesNotReadStaleSharedCache(t *testing.T) {
+	// Release 1 caches a user's permissions in the shared cache (Redis).
+	rc, _ := redisx.New("")
+	repo, shared := newFakeRepo(), cache.NewMemory()
+	v1 := NewService(repo, shared, pubsub.NewHub(rc), lock.NewMemory(), audit.NewMemory())
+	v1.Register(testCatalog...)
+	_ = v1.Sync(ctx)
+	uid := uuid.New()
+	_ = v1.AssignRole(ctx, uid, RoleUser)
+	if set, _ := v1.Effective(ctx, uid); has(set, "rag:read") {
+		t.Fatal("precondition")
+	}
+	// Release 2 starts against the same Redis with a new default permission.
+	v2 := NewService(repo, shared, pubsub.NewHub(rc), lock.NewMemory(), audit.NewMemory())
+	v2.Register(testCatalog...)
+	v2.Register(Def{Name: "rag:read", DefaultRoles: []string{RoleUser}})
+	_ = v2.Sync(ctx)
+	if set, _ := v2.Effective(ctx, uid); !has(set, "rag:read") {
+		t.Fatalf("the new release served permissions cached by the old one: %v", set)
+	}
+}
+
 func TestSyncRejectsDuplicateDefinitions(t *testing.T) {
 	e := newEnv(t)
 	e.svc.Register(Def{Name: "items:read"})
@@ -386,6 +408,7 @@ func TestInvalidationReachesOtherReplicas(t *testing.T) {
 	a.Register(testCatalog...)
 	b.Register(testCatalog...)
 	_ = a.Sync(ctx)
+	_ = b.Sync(ctx) // every replica syncs the catalog at startup
 	bctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go b.Run(bctx)
