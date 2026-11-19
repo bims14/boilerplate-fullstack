@@ -23,6 +23,10 @@ type Metrics struct {
 	SSEActive    prometheus.Gauge
 	JobsTotal    *prometheus.CounterVec
 	MCPCalls     *prometheus.CounterVec
+
+	AgentExecutions *prometheus.CounterVec
+	AgentToolCalls  *prometheus.CounterVec
+	AgentDuration   prometheus.Histogram
 }
 
 func New() *Metrics {
@@ -56,9 +60,18 @@ func New() *Metrics {
 		MCPCalls: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "mcp_tool_calls_total", Help: "MCP tool calls by server and outcome."},
 			[]string{"server", "outcome"}),
+		AgentExecutions: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "agent_executions_total", Help: "Agent executions by final status."}, []string{"status"}),
+		AgentToolCalls: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "agent_tool_calls_total", Help: "Agent tool calls by source and outcome."},
+			[]string{"source", "outcome"}),
+		AgentDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name: "agent_execution_active_seconds", Help: "Active time of finished agent executions.",
+			Buckets: []float64{.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600}}),
 	}
 	reg.MustRegister(m.HTTPRequests, m.HTTPDuration, m.HTTPInFlight, m.RateLimited, m.Shed,
-		m.AIRequests, m.AITokens, m.SSEActive, m.JobsTotal, m.MCPCalls)
+		m.AIRequests, m.AITokens, m.SSEActive, m.JobsTotal, m.MCPCalls,
+		m.AgentExecutions, m.AgentToolCalls, m.AgentDuration)
 	return m
 }
 

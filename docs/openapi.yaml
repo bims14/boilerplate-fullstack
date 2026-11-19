@@ -22,6 +22,7 @@ tags:
   - { name: ai }
   - { name: mcp }
   - { name: rag }
+  - { name: agent }
 
 paths:
   /healthz:
@@ -478,6 +479,160 @@ paths:
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: "#/components/schemas/Citation" } } } } } } }
 
+  /api/v1/agent/chat:
+    post:
+      tags: [agent]
+      summary: Run an agent task and wait for the result or an approval request (agent:use)
+      description: |
+        Starts an execution and waits until it finishes or parks in
+        WAITING_FOR_APPROVAL. The execution keeps running if the client
+        disconnects; poll `GET /agent/executions/{id}` or follow its events.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AgentChatRequest" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgentChatResponse" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/chat/stream:
+    post:
+      tags: [agent]
+      summary: Run an agent task and stream its events over SSE (agent:use)
+      description: |
+        Every event's `data` is an `AgentEvent` (`id` > 0 for stored events,
+        0 for streamed text). Types:
+        - `status` `{status, current_step, execution_id, conversation_id, iteration}`
+        - `plan` `AgentPlan`
+        - `delta` `{text}` (not stored)
+        - `message` `AgentMessage` — a finished assistant turn
+        - `tool_call` `{id, name, arguments, source}`
+        - `tool_result` `{id, name, content, is_error, code, duration_ms, source}`
+        - `citations` `{items: Citation[]}`
+        - `memory` `{action, memory}`
+        - `approval_required` / `approval_resolved` `AgentApproval`
+        - `retry` `{scope, attempt, error}`, `limit` `{reason}`, `warning` `{code, message}`
+        - `usage` `{input_tokens, output_tokens, cost_usd, model}`
+        - `error` `{code, message}`
+        - `paused` `{status}` — parked for approval, the stream ends
+        - `done` `{status, finish_reason, error_code}` — the stream ends
+
+        Reattach with `GET /agent/executions/{id}/events?after=<last id>`.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AgentChatRequest" } } } }
+      responses:
+        "200": { description: Event stream, content: { text/event-stream: { schema: { type: string } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/config:
+    get:
+      tags: [agent]
+      summary: Effective agent configuration and the tools available to the caller
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgentConfig" } } } }
+  /api/v1/agent/conversations:
+    get:
+      tags: [agent]
+      summary: Own conversations, most recent first
+      parameters: [{ $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/per_page" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgentConversationPage" } } } }
+    post:
+      tags: [agent]
+      summary: Create an empty conversation
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { title: { type: string, maxLength: 200 } } } } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/AgentConversation" } } } }
+  /api/v1/agent/conversations/{id}:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    get:
+      tags: [agent]
+      summary: Conversation with its latest 500 messages, executions and pending approvals
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgentConversationDetail" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [agent]
+      summary: Delete a conversation (running executions are cancelled)
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/executions/{id}:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    get:
+      tags: [agent]
+      summary: Execution state with its answer, tool calls, sources and pending approvals
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgentChatResponse" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/executions/{id}/cancel:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post:
+      tags: [agent]
+      summary: Cancel an execution wherever it runs (no-op when already finished)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgentExecution" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/executions/{id}/events:
+    parameters:
+      - { $ref: "#/components/parameters/id" }
+      - { name: after, in: query, schema: { type: integer, minimum: 0 }, description: Replay events with a larger id }
+    get:
+      tags: [agent]
+      summary: SSE replay and live stream of execution events (see /agent/chat/stream)
+      responses:
+        "200": { description: Event stream, content: { text/event-stream: { schema: { type: string } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/approvals:
+    get:
+      tags: [agent]
+      summary: Own approval requests (default status=pending; status=all for every one)
+      parameters:
+        - { $ref: "#/components/parameters/page" }
+        - { $ref: "#/components/parameters/per_page" }
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected, expired, all] } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgentApprovalPage" } } } }
+  /api/v1/agent/approvals/{id}/approve:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post:
+      tags: [agent]
+      summary: Approve a pending action; args_hash must match the arguments shown
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AgentDecision" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgentApproval" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/approvals/{id}/reject:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post:
+      tags: [agent]
+      summary: Reject a pending action; the agent continues without it
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AgentDecision" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgentApproval" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/memory:
+    get:
+      tags: [agent]
+      summary: Own long-term memory
+      parameters:
+        - { $ref: "#/components/parameters/page" }
+        - { $ref: "#/components/parameters/per_page" }
+        - { name: q, in: query, schema: { type: string, maxLength: 200 } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgentMemoryPage" } } } }
+  /api/v1/agent/memory/{id}:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    delete:
+      tags: [agent]
+      summary: Delete a memory entry
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -843,3 +998,223 @@ components:
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/Document" } }
         meta: { $ref: "#/components/schemas/PageMeta" }
+    AgentChatRequest:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string, minLength: 1, maxLength: 32000 }
+        conversation_id: { type: [string, "null"], format: uuid, description: Continue a conversation; omitted = new one }
+        mode: { type: string, enum: [auto, direct, planning], description: Default from agent config }
+        use_rag: { type: [boolean, "null"], description: Retrieve document fragments up front (rag:read) }
+        collection: { type: string, maxLength: 64 }
+    AgentExecutionStatus:
+      type: string
+      enum: [PENDING, RUNNING, WAITING_FOR_TOOL, WAITING_FOR_APPROVAL, COMPLETED, FAILED, CANCELLED, TIMEOUT]
+    AgentPlan:
+      type: object
+      required: [goal, steps]
+      properties:
+        goal: { type: string }
+        steps: { type: array, items: { type: object, required: [title], properties: { title: { type: string } } } }
+    AgentExecution:
+      type: object
+      required: [id, conversation_id, user_id, status, mode, input, options, current_step, plan, iteration, tool_call_count,
+                 finish_reason, input_tokens, output_tokens, cost_usd, model, error_code, error, attempts, cancel_requested,
+                 request_id, duration_ms, started_at, completed_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/AgentExecutionStatus" }
+        mode: { type: string, enum: [direct, planning] }
+        input: { type: string }
+        options: { type: object, required: [use_rag], properties: { use_rag: { type: boolean }, collection: { type: string } } }
+        current_step: { type: string, description: "starting | preparing | planning | model | tool:<name> | approval:<name> | resuming | empty" }
+        plan: { oneOf: [{ $ref: "#/components/schemas/AgentPlan" }, { type: "null" }] }
+        iteration: { type: integer }
+        tool_call_count: { type: integer }
+        finish_reason: { type: string, description: "stop | length | max_iterations | max_tool_calls | max_tool_errors | loop_detected | cancelled | timeout | error" }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        cost_usd: { type: number }
+        model: { type: string }
+        error_code: { type: string }
+        error: { type: string }
+        attempts: { type: integer }
+        cancel_requested: { type: boolean }
+        request_id: { type: string, description: Correlation id of the request that started it }
+        duration_ms: { type: integer, description: Active time, waiting for approval excluded }
+        started_at: { type: [string, "null"], format: date-time }
+        completed_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AgentToolCallRef:
+      type: object
+      required: [id, name, arguments]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        arguments: { type: object, additionalProperties: true }
+    AgentMessage:
+      type: object
+      required: [id, seq, conversation_id, execution_id, role, content, tool_calls, citations, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        seq: { type: integer }
+        conversation_id: { type: string, format: uuid }
+        execution_id: { type: [string, "null"], format: uuid }
+        role: { type: string, enum: [user, assistant, tool] }
+        content: { type: string }
+        tool_calls: { type: array, items: { $ref: "#/components/schemas/AgentToolCallRef" } }
+        tool_call_id: { type: string }
+        tool_name: { type: string }
+        tool_error: { type: boolean }
+        citations: { type: array, items: { $ref: "#/components/schemas/Citation" } }
+        created_at: { type: string, format: date-time }
+    AgentToolTrace:
+      type: object
+      required: [id, name, arguments, content, is_error, done]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        arguments: { type: object, additionalProperties: true }
+        content: { type: string }
+        is_error: { type: boolean }
+        done: { type: boolean }
+    AgentApproval:
+      type: object
+      required: [id, execution_id, user_id, tool_call_id, tool_name, arguments, args_hash, reason, status, comment, created_at, decided_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        execution_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        tool_call_id: { type: string }
+        tool_name: { type: string }
+        arguments: { type: object, additionalProperties: true }
+        args_hash: { type: string, description: SHA-256 of the canonical arguments; send it back to decide }
+        reason: { type: string }
+        status: { type: string, enum: [pending, approved, rejected, expired] }
+        comment: { type: string }
+        created_at: { type: string, format: date-time }
+        decided_at: { type: [string, "null"], format: date-time }
+        expires_at: { type: string, format: date-time }
+    AgentApprovalPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/AgentApproval" } }
+        meta: { $ref: "#/components/schemas/PageMeta" }
+    AgentDecision:
+      type: object
+      required: [args_hash]
+      properties:
+        args_hash: { type: string, minLength: 64, maxLength: 64 }
+        comment: { type: string, maxLength: 1000 }
+    AgentChatResponse:
+      type: object
+      required: [conversation_id, execution, message, tool_calls, citations, approvals]
+      properties:
+        conversation_id: { type: string, format: uuid }
+        execution: { $ref: "#/components/schemas/AgentExecution" }
+        message: { oneOf: [{ $ref: "#/components/schemas/AgentMessage" }, { type: "null" }] }
+        tool_calls: { type: array, items: { $ref: "#/components/schemas/AgentToolTrace" } }
+        citations: { type: array, items: { $ref: "#/components/schemas/Citation" } }
+        approvals: { type: array, items: { $ref: "#/components/schemas/AgentApproval" } }
+    AgentConversation:
+      type: object
+      required: [id, user_id, title, has_summary, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        title: { type: string }
+        has_summary: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AgentConversationPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/AgentConversation" } }
+        meta: { $ref: "#/components/schemas/PageMeta" }
+    AgentConversationDetail:
+      type: object
+      required: [conversation, messages, executions, approvals]
+      properties:
+        conversation: { $ref: "#/components/schemas/AgentConversation" }
+        messages: { type: array, items: { $ref: "#/components/schemas/AgentMessage" } }
+        executions: { type: array, items: { $ref: "#/components/schemas/AgentExecution" } }
+        approvals: { type: array, items: { $ref: "#/components/schemas/AgentApproval" } }
+    AgentEvent:
+      type: object
+      required: [id, execution_id, type, data, created_at]
+      properties:
+        id: { type: integer, description: 0 for streamed text deltas (not stored) }
+        execution_id: { type: string, format: uuid }
+        type: { type: string }
+        data: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+    AgentMemory:
+      type: object
+      required: [id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        kind: { type: string, enum: [fact, preference, context] }
+        content: { type: string }
+        source_execution_id: { type: [string, "null"], format: uuid }
+        expires_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AgentMemoryPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/AgentMemory" } }
+        meta: { $ref: "#/components/schemas/PageMeta" }
+    AgentLimits:
+      type: object
+      required: [max_iterations, max_tool_calls, max_identical_calls, max_tool_errors, execution_timeout_seconds, max_tokens,
+                 max_total_tokens, max_cost_usd, max_context_tokens, tool_result_max_chars, max_recoveries,
+                 approval_ttl_seconds, max_active_per_user]
+      properties:
+        max_iterations: { type: integer }
+        max_tool_calls: { type: integer }
+        max_identical_calls: { type: integer }
+        max_tool_errors: { type: integer }
+        execution_timeout_seconds: { type: integer }
+        max_tokens: { type: integer }
+        max_total_tokens: { type: integer }
+        max_cost_usd: { type: number }
+        max_context_tokens: { type: integer }
+        tool_result_max_chars: { type: integer }
+        max_recoveries: { type: integer }
+        approval_ttl_seconds: { type: integer }
+        max_active_per_user: { type: integer }
+        summarize_history: { type: boolean }
+    AgentToolInfo:
+      type: object
+      required: [id, name, description, source, permission, policy, timeout_ms, input_schema]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        source: { type: string, enum: [builtin, local, mcp] }
+        permission: { type: string }
+        policy: { type: string, enum: [allow, approve] }
+        timeout_ms: { type: integer }
+        input_schema: { type: object, additionalProperties: true }
+    AgentConfig:
+      type: object
+      required: [name, description, default_mode, instructions, limits, model, provider, rag_available, rag_default, memory_enabled, tools]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        default_mode: { type: string, enum: [auto, direct, planning] }
+        instructions: { type: array, items: { type: string } }
+        limits: { $ref: "#/components/schemas/AgentLimits" }
+        model: { type: string }
+        provider: { type: string }
+        rag_available: { type: boolean }
+        rag_default: { type: boolean }
+        memory_enabled: { type: boolean }
+        tools: { type: array, items: { $ref: "#/components/schemas/AgentToolInfo" } }

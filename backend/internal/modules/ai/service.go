@@ -143,6 +143,9 @@ func (s *Service) guarded(ctx context.Context, p Provider, br *breaker.Breaker, 
 		delay := s.opt.RetryBase << uint(attempt)
 		delay += time.Duration(rand.Int64N(int64(delay)/2 + 1)) // jitter
 		slog.Warn("ai: retrying provider call", "provider", p.Name(), "kind", kind, "attempt", attempt+1, "error", err.Error())
+		if hook, ok := ctx.Value(retryHookKey{}).(func(int, error)); ok {
+			hook(attempt+1, err)
+		}
 		select {
 		case <-ctx.Done():
 			err = ctx.Err()
@@ -174,6 +177,50 @@ func (s *Service) Generate(ctx context.Context, req Request) (*Response, error) 
 	})
 	return resp, err
 }
+
+type retryHookKey struct{}
+
+// WithRetryHook lets a caller observe provider retries (the agent records
+// them as execution events) without changing the call signatures.
+func WithRetryHook(ctx context.Context, hook func(attempt int, err error)) context.Context {
+	return context.WithValue(ctx, retryHookKey{}, hook)
+}
+
+// Step is one guarded model call for callers that run their own loop (the
+// agent). With onDelta set the call streams; it is retried only while
+// nothing has been emitted. Errors are already API errors.
+func (s *Service) Step(ctx context.Context, req Request, onDelta func(text string)) (*Response, error) {
+	var resp *Response
+	emitted := false
+	kind, timeout := "generate", s.opt.Timeout
+	if onDelta != nil {
+		kind, timeout = "stream", s.opt.Timeout*5
+	}
+	err := s.guarded(ctx, s.chat, s.chatBreaker, kind, timeout, func() bool { return !emitted }, func(ctx context.Context) (err error) {
+		if onDelta == nil {
+			resp, err = s.chat.Generate(ctx, req)
+			return err
+		}
+		resp, err = s.chat.Stream(ctx, req, func(d string) {
+			emitted = true
+			onDelta(d)
+		})
+		return err
+	})
+	if err != nil {
+		return nil, toAppError(err)
+	}
+	return resp, nil
+}
+
+// RecordUsage accounts tokens spent by an external loop against the same
+// per-user daily budget as chat.
+func (s *Service) RecordUsage(ctx context.Context, p *reqctx.Principal, model, kind string, u Usage) UsageInfo {
+	return s.record(ctx, p, s.chat.Name(), model, kind, u)
+}
+
+// MaxTokens is the configured output budget of one model call.
+func (s *Service) MaxTokens() int { return s.opt.MaxTokens }
 
 // Embed implements the embedding boundary for RAG.
 func (s *Service) Embed(ctx context.Context, texts []string) ([][]float32, error) {

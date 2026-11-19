@@ -13,9 +13,11 @@ x-backend: &backend
     REDIS_URL: redis://redis:6379/0
     FILES_DIR: /data/uploads
     MCP_CONFIG: /app/mcp.json
+    AGENT_CONFIG: /app/agent.json
   volumes:
     - uploads:/data/uploads
     - ./mcp.json:/app/mcp.json:ro
+    - ./agent.json:/app/agent.json:ro
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_started }

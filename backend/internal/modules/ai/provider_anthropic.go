@@ -109,6 +109,13 @@ func (p *Anthropic) params(req Request) (anthropic.MessageNewParams, error) {
 				params.Messages = append(params.Messages, raw) // includes thinking blocks, unchanged
 				continue
 			}
+			// A turn restored from storage (agent checkpoints) arrives as JSON.
+			if b, ok := m.ProviderData.(json.RawMessage); ok && len(b) > 0 {
+				if raw, ok := restoreAssistantTurn(b); ok {
+					params.Messages = append(params.Messages, raw)
+					continue
+				}
+			}
 			var blocks []anthropic.ContentBlockParamUnion
 			if m.Content != "" {
 				blocks = append(blocks, anthropic.NewTextBlock(m.Content))
@@ -236,4 +243,15 @@ func (p *Anthropic) Stream(ctx context.Context, req Request, onDelta func(string
 func (p *Anthropic) Embed(context.Context, []string) ([][]float32, Usage, error) {
 	return nil, Usage{}, NotConfigured(p.Name(),
 		"Anthropic has no embeddings API; set AI_EMBED_PROVIDER=openai_compat (with AI_API_KEY / AI_EMBED_MODEL) or AI_EMBED_PROVIDER=mock")
+}
+
+// restoreAssistantTurn decodes an assistant turn persisted as JSON. Thinking
+// blocks must reach the API byte-for-byte, so anything that does not decode
+// cleanly falls back to rebuilding the turn from text and tool calls.
+func restoreAssistantTurn(b json.RawMessage) (anthropic.MessageParam, bool) {
+	var a anthropic.AssistantMessageParam
+	if err := json.Unmarshal(b, &a); err != nil || len(a.Content) == 0 {
+		return anthropic.MessageParam{}, false
+	}
+	return anthropic.MessageParam{OfAssistant: &a}, true
 }

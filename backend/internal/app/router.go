@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"boilerplate/internal/modules/agent"
 	"boilerplate/internal/modules/ai"
 	"boilerplate/internal/modules/audit"
 	"boilerplate/internal/modules/auth"
@@ -32,6 +33,7 @@ type handlers struct {
 	ai          *ai.Handler
 	mcp         *mcp.Handler
 	rag         *rag.Handler
+	agent       *agent.Handler
 }
 
 func (a *App) buildHandlers() {
@@ -44,6 +46,7 @@ func (a *App) buildHandlers() {
 		items:       items.NewHandler(a.Items),
 		files:       files.NewHandler(a.Files),
 		jobs:        jobs.NewHandler(a.Jobs, a.SSE),
+		agent:       agent.NewHandler(a.Agent, a.SSE),
 	}
 	a.buildAIHandlers()
 }
@@ -99,6 +102,7 @@ func (a *App) Router() http.Handler {
 				h.files.Routes(r, uploadLimit)
 				h.jobs.Routes(r)
 				a.aiRoutes(r, uploadLimit)
+				a.agentRoutes(r)
 			})
 		})
 
@@ -107,6 +111,7 @@ func (a *App) Router() http.Handler {
 			r.Use(authn, perUser)
 			h.jobs.StreamRoutes(r)
 			a.aiStreamRoutes(r)
+			a.agentStreamRoutes(r)
 		})
 	})
 	return r

@@ -11,6 +11,98 @@ import (
 	pgvector "github.com/pgvector/pgvector-go"
 )
 
+type AgentApproval struct {
+	ID          uuid.UUID
+	ExecutionID uuid.UUID
+	UserID      uuid.UUID
+	ToolCallID  string
+	ToolName    string
+	Arguments   []byte
+	ArgsHash    string
+	Reason      string
+	Status      string
+	Comment     string
+	CreatedAt   time.Time
+	DecidedAt   *time.Time
+	ExpiresAt   time.Time
+}
+
+type AgentConversation struct {
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	Title       string
+	Summary     string
+	SummaryUpto int64
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type AgentEvent struct {
+	ID          int64
+	ExecutionID uuid.UUID
+	Type        string
+	Data        []byte
+	CreatedAt   time.Time
+}
+
+type AgentExecution struct {
+	ID              uuid.UUID
+	ConversationID  uuid.UUID
+	UserID          uuid.UUID
+	Status          string
+	Mode            string
+	Input           string
+	Options         []byte
+	CurrentStep     string
+	Plan            []byte
+	Checkpoint      []byte
+	FinishReason    string
+	InputTokens     int64
+	OutputTokens    int64
+	CostUsd         float64
+	Model           string
+	ErrorCode       string
+	Error           string
+	Attempts        int32
+	CancelRequested bool
+	LeaseOwner      string
+	LeaseUntil      *time.Time
+	RequestID       string
+	DurationMs      int64
+	StartedAt       *time.Time
+	CompletedAt     *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type AgentMemory struct {
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	Kind              string
+	Content           string
+	SourceExecutionID *uuid.UUID
+	Search            interface{}
+	ExpiresAt         *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+type AgentMessage struct {
+	ID             uuid.UUID
+	Seq            int64
+	ConversationID uuid.UUID
+	ExecutionID    *uuid.UUID
+	Role           string
+	Content        string
+	ToolCalls      []byte
+	ToolCallID     string
+	ToolName       string
+	ToolError      bool
+	ProviderData   []byte
+	Citations      []byte
+	CreatedAt      time.Time
+}
+
 type AiUsage struct {
 	ID           int64
 	UserID       *uuid.UUID

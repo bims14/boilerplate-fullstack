@@ -43,6 +43,9 @@ type Config struct {
 	AI            AIConfig
 	RAG           RAGConfig
 	MCPConfigPath string
+	// AgentConfigPath points at agent.json (prompt, tools policy, limits);
+	// empty means built-in defaults.
+	AgentConfigPath string
 
 	FilesDir     string
 	FilesMaxSize int64
@@ -51,26 +54,30 @@ type Config struct {
 }
 
 type AIConfig struct {
-	Provider         string // mock | openai_compat | anthropic
-	BaseURL          string
-	APIKey           string
-	Model            string
-	EmbedProvider    string // mock | openai_compat
-	EmbedBaseURL     string
-	EmbedAPIKey      string
-	EmbedModel       string
-	AnthropicAPIKey  string
-	AnthropicModel   string
-	AnthropicBaseURL string
-	Timeout          time.Duration
-	MaxConcurrent    int
-	MaxRetries       int
-	DailyTokenLimit  int64
-	MaxToolIters     int
-	MaxTokens        int
-	CacheTTL         time.Duration // 0 disables response cache
-	PriceInPerMTok   float64
-	PriceOutPerMTok  float64
+	Provider      string // mock | openai_compat | anthropic
+	BaseURL       string
+	APIKey        string
+	Model         string
+	EmbedProvider string // mock | openai_compat
+	EmbedBaseURL  string
+	EmbedAPIKey   string
+	EmbedModel    string
+	// RouteOrder / RouteAllowFallbacks fill the "provider" object of
+	// OpenAI-compatible aggregators such as RouterAI.
+	RouteOrder          []string
+	RouteAllowFallbacks bool
+	AnthropicAPIKey     string
+	AnthropicModel      string
+	AnthropicBaseURL    string
+	Timeout             time.Duration
+	MaxConcurrent       int
+	MaxRetries          int
+	DailyTokenLimit     int64
+	MaxToolIters        int
+	MaxTokens           int
+	CacheTTL            time.Duration // 0 disables response cache
+	PriceInPerMTok      float64
+	PriceOutPerMTok     float64
 }
 
 type RAGConfig struct {
@@ -124,30 +131,33 @@ func Load() (*Config, error) {
 
 		WorkerConcurrency: integer("WORKER_CONCURRENCY", 10, fail),
 		MCPConfigPath:     str("MCP_CONFIG", ""),
+		AgentConfigPath:   str("AGENT_CONFIG", ""),
 		FilesDir:          str("FILES_DIR", "./data/uploads"),
 		FilesMaxSize:      int64(integer("FILES_MAX_SIZE_MB", 10, fail)) << 20,
 
 		AI: AIConfig{
-			Provider:         str("AI_PROVIDER", "mock"),
-			BaseURL:          str("AI_BASE_URL", "https://api.openai.com/v1"),
-			APIKey:           str("AI_API_KEY", ""),
-			Model:            str("AI_MODEL", "gpt-4o-mini"),
-			EmbedProvider:    str("AI_EMBED_PROVIDER", ""),
-			EmbedBaseURL:     str("AI_EMBED_BASE_URL", ""),
-			EmbedAPIKey:      str("AI_EMBED_API_KEY", ""),
-			EmbedModel:       str("AI_EMBED_MODEL", "text-embedding-3-small"),
-			AnthropicAPIKey:  str("ANTHROPIC_API_KEY", ""),
-			AnthropicModel:   str("ANTHROPIC_MODEL", "claude-opus-5-5"),
-			AnthropicBaseURL: str("ANTHROPIC_BASE_URL", ""),
-			Timeout:          duration("AI_TIMEOUT", 60*time.Second, fail),
-			MaxConcurrent:    integer("AI_MAX_CONCURRENT", 8, fail),
-			MaxRetries:       integer("AI_MAX_RETRIES", 2, fail),
-			DailyTokenLimit:  int64(integer("AI_DAILY_TOKEN_LIMIT", 200000, fail)),
-			MaxToolIters:     integer("AI_MAX_TOOL_ITERATIONS", 5, fail),
-			MaxTokens:        integer("AI_MAX_TOKENS", 1024, fail),
-			CacheTTL:         duration("AI_CACHE_TTL", 0, fail),
-			PriceInPerMTok:   float("AI_PRICE_INPUT_PER_MTOK", 0, fail),
-			PriceOutPerMTok:  float("AI_PRICE_OUTPUT_PER_MTOK", 0, fail),
+			Provider:            str("AI_PROVIDER", "mock"),
+			BaseURL:             str("AI_BASE_URL", "https://api.openai.com/v1"),
+			APIKey:              str("AI_API_KEY", ""),
+			Model:               str("AI_MODEL", "gpt-4o-mini"),
+			EmbedProvider:       str("AI_EMBED_PROVIDER", ""),
+			EmbedBaseURL:        str("AI_EMBED_BASE_URL", ""),
+			EmbedAPIKey:         str("AI_EMBED_API_KEY", ""),
+			EmbedModel:          str("AI_EMBED_MODEL", "text-embedding-3-small"),
+			RouteOrder:          list("AI_ROUTE_ORDER", ""),
+			RouteAllowFallbacks: boolean("AI_ROUTE_ALLOW_FALLBACKS", true, fail),
+			AnthropicAPIKey:     str("ANTHROPIC_API_KEY", ""),
+			AnthropicModel:      str("ANTHROPIC_MODEL", "claude-opus-5-5"),
+			AnthropicBaseURL:    str("ANTHROPIC_BASE_URL", ""),
+			Timeout:             duration("AI_TIMEOUT", 60*time.Second, fail),
+			MaxConcurrent:       integer("AI_MAX_CONCURRENT", 8, fail),
+			MaxRetries:          integer("AI_MAX_RETRIES", 2, fail),
+			DailyTokenLimit:     int64(integer("AI_DAILY_TOKEN_LIMIT", 200000, fail)),
+			MaxToolIters:        integer("AI_MAX_TOOL_ITERATIONS", 5, fail),
+			MaxTokens:           integer("AI_MAX_TOKENS", 1024, fail),
+			CacheTTL:            duration("AI_CACHE_TTL", 0, fail),
+			PriceInPerMTok:      float("AI_PRICE_INPUT_PER_MTOK", 0, fail),
+			PriceOutPerMTok:     float("AI_PRICE_OUTPUT_PER_MTOK", 0, fail),
 		},
 		RAG: RAGConfig{
 			Enabled:      boolean("RAG_ENABLED", true, fail),

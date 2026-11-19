@@ -1962,6 +1962,623 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run an agent task and wait for the result or an approval request (agent:use)
+         * @description Starts an execution and waits until it finishes or parks in
+         *     WAITING_FOR_APPROVAL. The execution keeps running if the client
+         *     disconnects; poll `GET /agent/executions/{id}` or follow its events.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AgentChatRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentChatResponse"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                422: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/chat/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run an agent task and stream its events over SSE (agent:use)
+         * @description Every event's `data` is an `AgentEvent` (`id` > 0 for stored events,
+         *     0 for streamed text). Types:
+         *     - `status` `{status, current_step, execution_id, conversation_id, iteration}`
+         *     - `plan` `AgentPlan`
+         *     - `delta` `{text}` (not stored)
+         *     - `message` `AgentMessage` — a finished assistant turn
+         *     - `tool_call` `{id, name, arguments, source}`
+         *     - `tool_result` `{id, name, content, is_error, code, duration_ms, source}`
+         *     - `citations` `{items: Citation[]}`
+         *     - `memory` `{action, memory}`
+         *     - `approval_required` / `approval_resolved` `AgentApproval`
+         *     - `retry` `{scope, attempt, error}`, `limit` `{reason}`, `warning` `{code, message}`
+         *     - `usage` `{input_tokens, output_tokens, cost_usd, model}`
+         *     - `error` `{code, message}`
+         *     - `paused` `{status}` — parked for approval, the stream ends
+         *     - `done` `{status, finish_reason, error_code}` — the stream ends
+         *
+         *     Reattach with `GET /agent/executions/{id}/events?after=<last id>`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AgentChatRequest"];
+                };
+            };
+            responses: {
+                /** @description Event stream */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": string;
+                    };
+                };
+                409: components["responses"]["Error"];
+                429: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Effective agent configuration and the tools available to the caller */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentConfig"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Own conversations, most recent first */
+        get: {
+            parameters: {
+                query?: {
+                    page?: components["parameters"]["page"];
+                    per_page?: components["parameters"]["per_page"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentConversationPage"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create an empty conversation */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        title?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentConversation"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/conversations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        /** Conversation with its latest 500 messages, executions and pending approvals */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentConversationDetail"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Delete a conversation (running executions are cancelled) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/executions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        /** Execution state with its answer, tool calls, sources and pending approvals */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentChatResponse"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/executions/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel an execution wherever it runs (no-op when already finished) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentExecution"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/executions/{id}/events": {
+        parameters: {
+            query?: {
+                /** @description Replay events with a larger id */
+                after?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        /** SSE replay and live stream of execution events (see /agent/chat/stream) */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Replay events with a larger id */
+                    after?: number;
+                };
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Event stream */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": string;
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Own approval requests (default status=pending; status=all for every one) */
+        get: {
+            parameters: {
+                query?: {
+                    page?: components["parameters"]["page"];
+                    per_page?: components["parameters"]["per_page"];
+                    status?: "pending" | "approved" | "rejected" | "expired" | "all";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentApprovalPage"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/approvals/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve a pending action; args_hash must match the arguments shown */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AgentDecision"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentApproval"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/approvals/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject a pending action; the agent continues without it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AgentDecision"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentApproval"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Own long-term memory */
+        get: {
+            parameters: {
+                query?: {
+                    page?: components["parameters"]["page"];
+                    per_page?: components["parameters"]["per_page"];
+                    q?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentMemoryPage"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/memory/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a memory entry */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2287,6 +2904,250 @@ export interface components {
         DocumentPage: {
             items: components["schemas"]["Document"][];
             meta: components["schemas"]["PageMeta"];
+        };
+        AgentChatRequest: {
+            message: string;
+            /**
+             * Format: uuid
+             * @description Continue a conversation; omitted = new one
+             */
+            conversation_id?: string | null;
+            /**
+             * @description Default from agent config
+             * @enum {string}
+             */
+            mode?: "auto" | "direct" | "planning";
+            /** @description Retrieve document fragments up front (rag:read) */
+            use_rag?: boolean | null;
+            collection?: string;
+        };
+        /** @enum {string} */
+        AgentExecutionStatus: "PENDING" | "RUNNING" | "WAITING_FOR_TOOL" | "WAITING_FOR_APPROVAL" | "COMPLETED" | "FAILED" | "CANCELLED" | "TIMEOUT";
+        AgentPlan: {
+            goal: string;
+            steps: {
+                title: string;
+            }[];
+        };
+        AgentExecution: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            conversation_id: string;
+            /** Format: uuid */
+            user_id: string;
+            status: components["schemas"]["AgentExecutionStatus"];
+            /** @enum {string} */
+            mode: "direct" | "planning";
+            input: string;
+            options: {
+                use_rag: boolean;
+                collection?: string;
+            };
+            /** @description starting | preparing | planning | model | tool:<name> | approval:<name> | resuming | empty */
+            current_step: string;
+            plan: components["schemas"]["AgentPlan"] | null;
+            iteration: number;
+            tool_call_count: number;
+            /** @description stop | length | max_iterations | max_tool_calls | max_tool_errors | loop_detected | cancelled | timeout | error */
+            finish_reason: string;
+            input_tokens: number;
+            output_tokens: number;
+            cost_usd: number;
+            model: string;
+            error_code: string;
+            error: string;
+            attempts: number;
+            cancel_requested: boolean;
+            /** @description Correlation id of the request that started it */
+            request_id: string;
+            /** @description Active time */
+            duration_ms: number;
+            /** Format: date-time */
+            started_at: string | null;
+            /** Format: date-time */
+            completed_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AgentToolCallRef: {
+            id: string;
+            name: string;
+            arguments: {
+                [key: string]: unknown;
+            };
+        };
+        AgentMessage: {
+            /** Format: uuid */
+            id: string;
+            seq: number;
+            /** Format: uuid */
+            conversation_id: string;
+            /** Format: uuid */
+            execution_id: string | null;
+            /** @enum {string} */
+            role: "user" | "assistant" | "tool";
+            content: string;
+            tool_calls: components["schemas"]["AgentToolCallRef"][];
+            tool_call_id?: string;
+            tool_name?: string;
+            tool_error?: boolean;
+            citations: components["schemas"]["Citation"][];
+            /** Format: date-time */
+            created_at: string;
+        };
+        AgentToolTrace: {
+            id: string;
+            name: string;
+            arguments: {
+                [key: string]: unknown;
+            };
+            content: string;
+            is_error: boolean;
+            done: boolean;
+        };
+        AgentApproval: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            execution_id: string;
+            /** Format: uuid */
+            user_id: string;
+            tool_call_id: string;
+            tool_name: string;
+            arguments: {
+                [key: string]: unknown;
+            };
+            /** @description SHA-256 of the canonical arguments; send it back to decide */
+            args_hash: string;
+            reason: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "rejected" | "expired";
+            comment: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            decided_at: string | null;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        AgentApprovalPage: {
+            items: components["schemas"]["AgentApproval"][];
+            meta: components["schemas"]["PageMeta"];
+        };
+        AgentDecision: {
+            args_hash: string;
+            comment?: string;
+        };
+        AgentChatResponse: {
+            /** Format: uuid */
+            conversation_id: string;
+            execution: components["schemas"]["AgentExecution"];
+            message: components["schemas"]["AgentMessage"] | null;
+            tool_calls: components["schemas"]["AgentToolTrace"][];
+            citations: components["schemas"]["Citation"][];
+            approvals: components["schemas"]["AgentApproval"][];
+        };
+        AgentConversation: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            user_id: string;
+            title: string;
+            has_summary: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AgentConversationPage: {
+            items: components["schemas"]["AgentConversation"][];
+            meta: components["schemas"]["PageMeta"];
+        };
+        AgentConversationDetail: {
+            conversation: components["schemas"]["AgentConversation"];
+            messages: components["schemas"]["AgentMessage"][];
+            executions: components["schemas"]["AgentExecution"][];
+            approvals: components["schemas"]["AgentApproval"][];
+        };
+        AgentEvent: {
+            /** @description 0 for streamed text deltas (not stored) */
+            id: number;
+            /** Format: uuid */
+            execution_id: string;
+            type: string;
+            data: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+        };
+        AgentMemory: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            user_id: string;
+            /** @enum {string} */
+            kind: "fact" | "preference" | "context";
+            content: string;
+            /** Format: uuid */
+            source_execution_id: string | null;
+            /** Format: date-time */
+            expires_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AgentMemoryPage: {
+            items: components["schemas"]["AgentMemory"][];
+            meta: components["schemas"]["PageMeta"];
+        };
+        AgentLimits: {
+            max_iterations: number;
+            max_tool_calls: number;
+            max_identical_calls: number;
+            max_tool_errors: number;
+            execution_timeout_seconds: number;
+            max_tokens: number;
+            max_total_tokens: number;
+            max_cost_usd: number;
+            max_context_tokens: number;
+            tool_result_max_chars: number;
+            max_recoveries: number;
+            approval_ttl_seconds: number;
+            max_active_per_user: number;
+            summarize_history?: boolean;
+        };
+        AgentToolInfo: {
+            id: string;
+            name: string;
+            description: string;
+            /** @enum {string} */
+            source: "builtin" | "local" | "mcp";
+            permission: string;
+            /** @enum {string} */
+            policy: "allow" | "approve";
+            timeout_ms: number;
+            input_schema: {
+                [key: string]: unknown;
+            };
+        };
+        AgentConfig: {
+            name: string;
+            description: string;
+            /** @enum {string} */
+            default_mode: "auto" | "direct" | "planning";
+            instructions: string[];
+            limits: components["schemas"]["AgentLimits"];
+            model: string;
+            provider: string;
+            rag_available: boolean;
+            rag_default: boolean;
+            memory_enabled: boolean;
+            tools: components["schemas"]["AgentToolInfo"][];
         };
     };
     responses: {

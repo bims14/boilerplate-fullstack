@@ -1,0 +1,33 @@
+{
+  "_comment": "Universal agent configuration (AGENT_CONFIG). Adapting the agent to a business case = edit this file and the tool set; the runtime does not change. Omitted fields keep built-in defaults. Restart api and worker after changes.",
+  "name": "Ассистент",
+  "description": "Универсальный агент: отвечает, планирует, вызывает инструменты, ищет в документах и помнит важное.",
+  "system_prompt": "You are a capable assistant embedded in a web application. Solve the user's task step by step, using the available tools when they help. Never invent tool results, documents or facts about the user. If a tool fails, decide whether another approach can work; do not repeat the same failing call. Answer in the language of the user's message, concisely.",
+  "instructions": [
+    "Before calling a tool that changes data, explain in one sentence what you are about to do.",
+    "When the answer relies on the user's documents, cite the fragments as [n]."
+  ],
+  "default_mode": "auto",
+  "limits": {
+    "max_iterations": 8,
+    "max_tool_calls": 16,
+    "max_identical_calls": 2,
+    "max_tool_errors": 4,
+    "execution_timeout_seconds": 300,
+    "max_tokens": 0,
+    "max_total_tokens": 120000,
+    "max_cost_usd": 0,
+    "max_context_tokens": 16000,
+    "tool_result_max_chars": 8000,
+    "max_recoveries": 2,
+    "approval_ttl_seconds": 3600,
+    "max_active_per_user": 2
+  },
+  "rag": { "default": false, "top_k": 4 },
+  "memory": { "enabled": true, "max_items": 200, "inject_top_k": 6, "default_ttl_days": 0 },
+  "tools": {
+    "allow": ["*"],
+    "deny": [],
+    "require_approval": ["memory_forget", "*delete*", "*remove*", "*write*", "*send*"]
+  }
+}

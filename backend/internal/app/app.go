@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	dbfs "boilerplate/db"
+	"boilerplate/internal/modules/agent"
 	"boilerplate/internal/modules/ai"
 	"boilerplate/internal/modules/audit"
 	"boilerplate/internal/modules/auth"
@@ -68,6 +69,7 @@ type App struct {
 	AI          *ai.Service
 	MCP         *mcp.Service
 	RAG         *rag.Service
+	Agent       *agent.Service
 
 	handlers handlers
 	closers  []func()
@@ -162,6 +164,10 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		a.Close()
 		return nil, err
 	}
+	if err := a.wireAgent(); err != nil {
+		a.Close()
+		return nil, err
+	}
 
 	// --- permission catalog: every module registers its own definitions ---
 	a.Permissions.Register(permissions.Permissions...)
@@ -171,6 +177,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	a.Permissions.Register(files.Permissions...)
 	a.Permissions.Register(jobs.Permissions...)
 	a.Permissions.Register(a.aiPermissions()...)
+	a.Permissions.Register(agent.Permissions...)
 	if err := a.Permissions.Sync(ctx); err != nil {
 		a.Close()
 		return nil, fmt.Errorf("sync permissions: %w", err)
@@ -202,6 +209,7 @@ func (a *App) RunBackground(ctx context.Context) *sync.WaitGroup {
 		run(func(ctx context.Context) { _ = a.memQueue.Run(ctx) })
 	}
 	a.runAIBackground(ctx, run)
+	a.runAgentBackground(ctx, run)
 	return &wg
 }
 

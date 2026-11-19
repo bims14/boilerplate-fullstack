@@ -2,9 +2,9 @@ name: backend
 on:
   push:
     branches: [main]
-    paths: ["backend/**", "mcp.json", "docs/openapi.yaml", ".github/workflows/backend.yml"]
+    paths: ["backend/**", "mcp.json", "agent.json", "docs/openapi.yaml", ".github/workflows/backend.yml"]
   pull_request:
-    paths: ["backend/**", "mcp.json", "docs/openapi.yaml", ".github/workflows/backend.yml"]
+    paths: ["backend/**", "mcp.json", "agent.json", "docs/openapi.yaml", ".github/workflows/backend.yml"]
 
 concurrency:
   group: backend-${{ github.ref }}

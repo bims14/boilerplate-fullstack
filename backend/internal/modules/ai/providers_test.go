@@ -419,3 +419,29 @@ func TestFactory(t *testing.T) {
 		t.Fatal("unknown embed provider accepted")
 	}
 }
+
+func TestOpenAIRoutingObjectIsSent(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+	}))
+	defer srv.Close()
+	no := false
+	p := NewOpenAICompat(OpenAIOptions{BaseURL: srv.URL + "/v1", APIKey: "k", Model: "m",
+		Routing: &Routing{Order: []string{"sail", "river"}, AllowFallbacks: &no}})
+	if _, err := p.Generate(t.Context(), Request{Messages: []Message{{Role: RoleUser, Content: "hi"}}}); err != nil {
+		t.Fatal(err)
+	}
+	pr, _ := got["provider"].(map[string]any)
+	if pr == nil || pr["allow_fallbacks"] != false || len(pr["order"].([]any)) != 2 {
+		t.Fatalf("provider object: %v", got["provider"])
+	}
+
+	plain := NewOpenAICompat(OpenAIOptions{BaseURL: srv.URL + "/v1", APIKey: "k", Model: "m"})
+	got = nil
+	_, _ = plain.Generate(t.Context(), Request{Messages: []Message{{Role: RoleUser, Content: "hi"}}})
+	if _, ok := got["provider"]; ok {
+		t.Fatal("provider must be omitted when routing is not configured")
+	}
+}

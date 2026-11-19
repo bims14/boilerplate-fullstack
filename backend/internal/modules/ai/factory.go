@@ -10,11 +10,16 @@ import (
 // A provider without credentials is still returned: the app starts, and
 // Ready() makes the AI endpoints answer 503 ai_not_configured.
 func NewProviders(c config.AIConfig) (chat, embed Provider, err error) {
+	var routing *Routing
+	if len(c.RouteOrder) > 0 {
+		allow := c.RouteAllowFallbacks
+		routing = &Routing{Order: c.RouteOrder, AllowFallbacks: &allow}
+	}
 	switch c.Provider {
 	case "mock":
 		chat = NewMock()
 	case "openai_compat":
-		chat = NewOpenAICompat(OpenAIOptions{BaseURL: c.BaseURL, APIKey: c.APIKey, Model: c.Model, EmbedModel: c.EmbedModel})
+		chat = NewOpenAICompat(OpenAIOptions{BaseURL: c.BaseURL, APIKey: c.APIKey, Model: c.Model, EmbedModel: c.EmbedModel, Routing: routing})
 	case "anthropic":
 		chat = NewAnthropic(AnthropicOptions{APIKey: c.AnthropicAPIKey, Model: c.AnthropicModel, BaseURL: c.AnthropicBaseURL})
 	default:

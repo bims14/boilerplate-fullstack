@@ -13,6 +13,7 @@ const Dashboard = lazy(() => import('@/features/dashboard/dashboard-page'))
 const Profile = lazy(() => import('@/features/profile/profile-page'))
 const Items = lazy(() => import('@/features/items/items-page'))
 const Chat = lazy(() => import('@/features/chat/chat-page'))
+const Agent = lazy(() => import('@/features/agent/agent-page'))
 const Documents = lazy(() => import('@/features/documents/documents-page'))
 const Jobs = lazy(() => import('@/features/jobs/jobs-page'))
 const AdminUsers = lazy(() => import('@/features/admin/users-page'))
@@ -56,6 +57,9 @@ export function AppRoutes() {
             </Route>
             <Route element={<RequirePermission permission="ai:use" />}>
               <Route path="/chat" element={<Chat />} />
+            </Route>
+            <Route element={<RequirePermission permission="agent:use" />}>
+              <Route path="/agent" element={<Agent />} />
             </Route>
             <Route element={<RequirePermission permission="rag:read" />}>
               <Route path="/documents" element={<Documents />} />

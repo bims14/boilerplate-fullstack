@@ -26,6 +26,7 @@ type OpenAICompat struct {
 	http       *http.Client
 	// keyOptional is true for endpoints that need no key (local Ollama etc.).
 	keyOptional bool
+	routing     *Routing
 }
 
 type OpenAIOptions struct {
@@ -34,6 +35,16 @@ type OpenAIOptions struct {
 	Model      string
 	EmbedModel string
 	Timeout    time.Duration
+	// Routing is sent as the top-level "provider" object (RouterAI, OpenRouter):
+	// it pins the upstream vendor, which is the main lever on price.
+	Routing *Routing
+}
+
+// Routing mirrors the "provider" request object. Nil means the aggregator's
+// default routing.
+type Routing struct {
+	Order          []string `json:"order,omitempty"`
+	AllowFallbacks *bool    `json:"allow_fallbacks,omitempty"`
 }
 
 const openAIDefaultBase = "https://api.openai.com/v1"
@@ -48,6 +59,7 @@ func NewOpenAICompat(o OpenAIOptions) *OpenAICompat {
 		// No client timeout: streams are bounded by the request context instead.
 		http:        &http.Client{Transport: http.DefaultTransport},
 		keyOptional: base != openAIDefaultBase,
+		routing:     o.Routing,
 	}
 }
 
@@ -102,6 +114,7 @@ type oaRequest struct {
 	Stream              bool            `json:"stream,omitempty"`
 	StreamOptions       map[string]bool `json:"stream_options,omitempty"`
 	ResponseFormat      any             `json:"response_format,omitempty"`
+	Provider            *Routing        `json:"provider,omitempty"`
 }
 
 type oaUsage struct {
@@ -122,7 +135,7 @@ type oaResponse struct {
 func strPtr(s string) *string { return &s }
 
 func (p *OpenAICompat) build(req Request, stream bool) oaRequest {
-	out := oaRequest{Model: p.model, Temperature: req.Temperature, Stream: stream}
+	out := oaRequest{Model: p.model, Temperature: req.Temperature, Stream: stream, Provider: p.routing}
 	// OpenAI's newer models only accept max_completion_tokens; most compatible
 	// servers only know max_tokens.
 	if p.baseURL == openAIDefaultBase {

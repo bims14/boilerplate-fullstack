@@ -124,6 +124,9 @@ func ragContext(system string) string {
 	if j := strings.Index(rest, "\n[2] "); j >= 0 {
 		rest = rest[:j]
 	}
+	if j := strings.Index(rest, "\n</"); j >= 0 { // end of a tagged block (agent context)
+		rest = rest[:j]
+	}
 	if j := strings.Index(rest, "\n"); j >= 0 { // skip the "(document name)" header line
 		rest = rest[j+1:]
 	}
