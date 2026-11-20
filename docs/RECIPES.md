@@ -143,7 +143,7 @@ a.Tools.MustRegister(tools.Tool{
 
 ## Сменить AI-провайдера
 
-Только переменные окружения (`.env`), перезапуск API и воркера.
+Только переменные окружения, перезапуск API и воркера. Правьте тот `.env`, который читает ваш способ запуска: корневой — для Docker (`env_file`), `backend/.env` — для host-запуска (`make backend`, cwd `backend/`). Конфиг читается один раз при старте; `docker compose restart` не перечитывает env — нужен `up -d --force-recreate`, а host-процесс нужно перезапустить отдельно (старый может занимать :8080 вместо контейнера).
 
 | Провайдер | Переменные |
 |---|---|
@@ -151,7 +151,7 @@ a.Tools.MustRegister(tools.Tool{
 | OpenAI | `AI_PROVIDER=openai_compat`, `AI_API_KEY=sk-…`, `AI_MODEL=gpt-4o-mini` |
 | OpenRouter | `AI_PROVIDER=openai_compat`, `AI_BASE_URL=https://openrouter.ai/api/v1`, `AI_API_KEY`, `AI_MODEL=<id модели из каталога OpenRouter>` |
 | Ollama (локально) | `AI_PROVIDER=openai_compat`, `AI_BASE_URL=http://host.docker.internal:11434/v1`, `AI_MODEL=llama3.1`, `AI_EMBED_MODEL=nomic-embed-text` |
-| RouterAI | `AI_PROVIDER=openai_compat`, `AI_BASE_URL=https://routerai.ru/api/v1`, `AI_API_KEY`, `AI_MODEL=~deepseek/deepseek-v4-flash-latest`; цена зависит от апстрима: `AI_ROUTE_ORDER=<tag1>,<tag2>` + `AI_ROUTE_ALLOW_FALLBACKS=false` (теги: `curl https://routerai.ru/api/v1/models/deepseek/deepseek-v4-flash-latest/endpoints`, провайдер должен поддерживать `tools`). Эндпоинт эмбеддингов у RouterAI не подтверждён: оставьте `AI_EMBED_PROVIDER=mock` или задайте отдельные `AI_EMBED_*` |
+| RouterAI | `AI_PROVIDER=openai_compat`, `AI_BASE_URL=https://routerai.ru/api/v1`, `AI_API_KEY`, `AI_MODEL=~deepseek/deepseek-v4-flash-latest`; цена зависит от апстрима: `AI_ROUTE_ORDER=<tag1>,<tag2>` + `AI_ROUTE_ALLOW_FALLBACKS=false` (теги: `curl https://routerai.ru/api/v1/models/deepseek/deepseek-v4-flash-latest/endpoints`, провайдер должен поддерживать `tools`). Эмбеддинги проверены: `AI_EMBED_PROVIDER=openai_compat` + `AI_EMBED_MODEL=cohere/embed-5-fast` отвечает 200 (2026-11-20); для других моделей проверяйте живой загрузкой документа |
 | Anthropic | `AI_PROVIDER=anthropic`, `ANTHROPIC_API_KEY=…`, `ANTHROPIC_MODEL=claude-opus-5-5` |
 
 - У Anthropic нет API эмбеддингов. Для RAG задайте `AI_EMBED_PROVIDER=openai_compat` с `AI_API_KEY`/`AI_BASE_URL`/`AI_EMBED_MODEL` или оставьте `mock` (работает без сети, подходит для демо).
@@ -159,6 +159,21 @@ a.Tools.MustRegister(tools.Tool{
 - Без ключа API запускается, а AI-запросы отвечают `503 ai_not_configured` с названием нужной переменной.
 - Цены для учёта стоимости: `AI_PRICE_INPUT_PER_MTOK`, `AI_PRICE_OUTPUT_PER_MTOK` (по умолчанию 0).
 - Новый нативный провайдер = файл с тремя методами интерфейса `ai.Provider` (`Generate`, `Stream`, `Embed`) и `case` в `ai/factory.go`. Образец — `provider_anthropic.go`.
+- **Проверка:** `curl -s localhost:8080/readyz | jq .checks.ai` — `provider`/`model`/`embed_provider` должны совпадать с заданными, а не `mock`. Эмбеддинги проверяйте живой загрузкой документа: если выбранная модель не поддерживает эндпоинт эмбеддингов, индексация упадёт с 503 — задайте отдельные `AI_EMBED_*` или `AI_EMBED_PROVIDER=mock`.
+
+## Память агента
+
+Долговременная память — факты и предпочтения одного пользователя. Решение и обоснование — [ADR 0019](adr/0019-agent-memory-review.md).
+
+- **Ничего не сохраняется автоматически.** Модель предлагает запись tool'ом `memory_save` / `memory_update`; предложение получает статус `pending` и не попадает в промпт, пока пользователь его не одобрит. Прямые записи пользователя активны сразу.
+- **Инжекция только активных:** до `inject_top_k` релевантных записей в контекст каждой execution; `pending`/`rejected` не инжектятся.
+- **Валидация:** 3–500 символов, kind `fact|preference|context`, фильтр секретов (пароли/ключи/токены/карты в память не попадают).
+- **Квоты и дедупликация:** `max_items` на активных и на очереди pending; identical-предложения сворачиваются; rewrite обязан совпадать по цели, иначе `409 agent_memory_duplicate`; одобрение сверх квоты — `409 agent_memory_full`. Delete убирает запись вместе с висящими rewrite.
+- **Tools модели:** `memory_save`, `memory_search`, `memory_update`, `memory_forget` (регистрируются только при `memory.enabled=true`).
+- **API ревью:** `GET /api/v1/agent/memory` (список), `POST /api/v1/agent/memory/{id}/approve`, `POST .../reject`, `DELETE .../memory/{id}`.
+- **Конфигурация** — блок `memory` в `agent.json`: `enabled`, `max_items`, `inject_top_k`, `default_ttl_days` (0 = бессрочно). Истёкшие записи удаляет периодический `Cleanup`.
+- Каждый переход пишет аудит (`agent.memory.create|propose|update|approve|reject|delete`).
+- **Проверка:** предложите факт в чате агента → запись появится в списке со статусом `pending` и не повлияет на ответы, пока не одобрена; одобрите → попадает в контекст следующих execution.
 
 ## Переименовать проект
 

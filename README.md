@@ -95,12 +95,21 @@ VITE_API_URL=https://api.example.com make frontend   # фронт против �
 
 ## С ключом
 
-Пропишите ключ в `.env` и перезапустите (`docker compose restart api worker`):
+Пропишите ключ в тот `.env`, который читает ваш способ запуска, и перезапустите именно этот процесс:
+
+| Запуск | Файл | Перезапуск |
+|---|---|---|
+| Docker (`make dev` / `make up`) | корневой `.env` | `docker compose up -d --force-recreate api worker` |
+| Host (`make backend`) | `backend/.env` | остановить и заново запустить `make backend` |
 
 ```bash
 AI_PROVIDER=openai_compat    # или anthropic
 AI_API_KEY=sk-...            # для anthropic: ANTHROPIC_API_KEY
 ```
+
+Конфигурация читается один раз при старте (`godotenv.Load()` из cwd процесса). `docker compose restart` не перечитывает env и не убивает host-процесс: старый host-API на :8080 может перехватывать запросы вместо контейнера — проверьте `lsof -nP -iTCP:8080 -sTCP:LISTEN`.
+
+Убедитесь, что провайдер применился: `curl -s localhost:8080/readyz | jq .checks.ai` — должны быть ваши `provider`/`model`, а не `mock`.
 
 Затем на странице «Документы» загрузите `.txt`, `.md` или `.pdf` (индексация идёт через очередь, статус обновляется сам), включите «Искать в документах» в чате и получите ответ с источниками.
 MCP-демо-сервер подключён по умолчанию: спросите в чате «Который час?» или `/tool demo__add {"a":1,"b":2}` (команда `/tool` понимает только mock-провайдер).

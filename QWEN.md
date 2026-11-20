@@ -41,6 +41,10 @@ Do not duplicate or redefine rules from `CLAUDE.md`. If instructions conflict, f
 - Do not run AI reviews after every small edit. Review completed logical features.
 - Preserve existing behavior unless a change is explicitly requested.
 - Ask for clarification when a requirement is ambiguous and cannot be safely inferred.
+- One feature per session; use `/clear` between unrelated tasks and `/compact` before the context runs out (auto-compaction re-reads files and is expensive).
+- Do not re-read a file after Edit/Write — the tools confirm success and the harness tracks state.
+- Batch independent tool calls; prefer targeted greps and line ranges over whole-file reads.
+- Run targeted tests during iteration (`go test ./internal/modules/<name>/... -run TestX` from `backend/`); the full `make test lint` + integration/E2E chain once before finishing.
 
 ## Completion report
 
