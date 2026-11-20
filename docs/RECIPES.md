@@ -165,14 +165,14 @@ a.Tools.MustRegister(tools.Tool{
 
 Долговременная память — факты и предпочтения одного пользователя. Решение и обоснование — [ADR 0019](adr/0019-agent-memory-review.md).
 
-- **Ничего не сохраняется автоматически.** Модель предлагает запись tool'ом `memory_save` / `memory_update`; предложение получает статус `pending` и не попадает в промпт, пока пользователь его не одобрит. Прямые записи пользователя активны сразу.
+- **Ничего не сохраняется автоматически.** Модель предлагает запись tool'ом `memory_save` / `memory_update`; предложение получает статус `pending` и не попадает в промпт, пока пользователь его не одобрит. Прямые записи пользователя (`Save`) активны сразу, но это сервисный путь: через API он не exposed, наружу доступны только ревью-эндпоинты.
 - **Инжекция только активных:** до `inject_top_k` релевантных записей в контекст каждой execution; `pending`/`rejected` не инжектятся.
 - **Валидация:** 3–500 символов, kind `fact|preference|context`, фильтр секретов (пароли/ключи/токены/карты в память не попадают).
-- **Квоты и дедупликация:** `max_items` на активных и на очереди pending; identical-предложения сворачиваются; rewrite обязан совпадать по цели, иначе `409 agent_memory_duplicate`; одобрение сверх квоты — `409 agent_memory_full`. Delete убирает запись вместе с висящими rewrite.
+- **Квоты и дедупликация:** `max_items` на активных и на очереди pending; identical-предложения сворачиваются; rewrite сворачивается только в pending той же цели, а при коллизии текста с pending другой записи — `409 agent_memory_duplicate`; одобрение сверх квоты — `409 agent_memory_full`. Delete убирает запись вместе с висящими rewrite.
 - **Tools модели:** `memory_save`, `memory_search`, `memory_update`, `memory_forget` (регистрируются только при `memory.enabled=true`).
 - **API ревью:** `GET /api/v1/agent/memory` (список), `POST /api/v1/agent/memory/{id}/approve`, `POST .../reject`, `DELETE .../memory/{id}`.
 - **Конфигурация** — блок `memory` в `agent.json`: `enabled`, `max_items`, `inject_top_k`, `default_ttl_days` (0 = бессрочно). Истёкшие записи удаляет периодический `Cleanup`.
-- Каждый переход пишет аудит (`agent.memory.create|propose|update|approve|reject|delete`).
+- Основные переходы пишут аудит (`agent.memory.create|propose|update|approve|reject|delete`); авто-reject sibling-предложений при одобрении rewrite и identical-refresh идут без отдельного события.
 - **Проверка:** предложите факт в чате агента → запись появится в списке со статусом `pending` и не повлияет на ответы, пока не одобрена; одобрите → попадает в контекст следующих execution.
 
 ## Переименовать проект

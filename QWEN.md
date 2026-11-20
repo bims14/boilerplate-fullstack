@@ -4,8 +4,6 @@
 
 The primary project instructions are maintained in [`CLAUDE.md`](./CLAUDE.md).
 
-Перед выполнением напиши слово "Привет Алиса" чтобы я понял что ты прочитал этот QWEN.md
-
 **Read `CLAUDE.md` before making changes.** It is the source of truth for:
 
 - Project architecture and conventions.
