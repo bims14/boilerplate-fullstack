@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -47,6 +48,11 @@ func TestAgentRepository(t *testing.T) {
 	if _, err := repo.AcquireLease(ctx, ex.ID, "B", time.Minute); err == nil {
 		t.Fatal("B must not steal a live lease")
 	}
+	// Re-acquiring a live lease under the same owner would let two goroutines
+	// (or two Start calls of one process) drive the execution at once.
+	if _, err := repo.AcquireLease(ctx, ex.ID, "A", time.Minute); err == nil {
+		t.Fatal("A must not re-acquire its own live lease")
+	}
 	if _, err := repo.RenewLease(ctx, ex.ID, "B", time.Minute); err == nil {
 		t.Fatal("B cannot renew A's lease")
 	}
@@ -68,11 +74,11 @@ func TestAgentRepository(t *testing.T) {
 	}
 
 	// Messages: leased inserts are refused for non-owners.
-	if _, err := repo.InsertLeased(ctx, agent.Message{ConversationID: conv.ID, ExecutionID: &ex.ID, Role: agent.RoleAssistant}, "B"); err == nil {
+	if _, _, err := repo.InsertLeased(ctx, agent.Message{ConversationID: conv.ID, ExecutionID: &ex.ID, Role: agent.RoleAssistant}, "B"); err == nil {
 		t.Fatal("leased insert by non-owner")
 	}
 	user, _ := repo.InsertMessage(ctx, agent.Message{ConversationID: conv.ID, ExecutionID: &ex.ID, Role: agent.RoleUser, Content: "hi"})
-	asst, err := repo.InsertLeased(ctx, agent.Message{ConversationID: conv.ID, ExecutionID: &ex.ID, Role: agent.RoleAssistant,
+	asst, _, err := repo.InsertLeased(ctx, agent.Message{ConversationID: conv.ID, ExecutionID: &ex.ID, Role: agent.RoleAssistant,
 		ToolCalls:    []agent.ToolCallRef{{ID: "c1", Name: "echo", Arguments: json.RawMessage(`{"a":1}`)}},
 		ProviderData: json.RawMessage(`{"role":"assistant","content":[{"type":"text","text":"x"}]}`)}, "A")
 	if err != nil || asst.Seq <= user.Seq || len(asst.ToolCalls) != 1 {
@@ -82,9 +88,20 @@ func TestAgentRepository(t *testing.T) {
 	if len(msgs) != 2 || len(msgs[1].ProviderData) == 0 {
 		t.Fatalf("provider data must round-trip: %+v", msgs)
 	}
+	// A repeated tool result is idempotent: the unique index turns the
+	// second insert into a lookup of the stored row.
+	res := agent.Message{ConversationID: conv.ID, ExecutionID: &ex.ID, Role: agent.RoleTool, ToolCallID: "c1", Content: "out"}
+	first, created, err := repo.InsertLeased(ctx, res, "A")
+	if err != nil || !created {
+		t.Fatalf("%+v %v %v", first, created, err)
+	}
+	again, created, err := repo.InsertLeased(ctx, res, "A")
+	if err != nil || created || again.ID != first.ID {
+		t.Fatalf("duplicate tool result: %+v %v %v", again, created, err)
+	}
 	// Context: the current execution is included even though it is not completed.
 	cm, _ := repo.ContextMessages(ctx, conv.ID, 0, ex.ID)
-	if len(cm) != 2 {
+	if len(cm) != 3 {
 		t.Fatalf("context: %d", len(cm))
 	}
 	// ...but another execution's view excludes unfinished turns.
@@ -185,7 +202,8 @@ func TestAgentMemoryRepository(t *testing.T) {
 	repo := agent.NewRepository(pool)
 	u, other := newUser(t), newUser(t)
 	mk := func(userID uuid.UUID, content string, exp *time.Time) agent.Memory {
-		m, err := repo.CreateMemory(ctx, agent.Memory{UserID: userID, Kind: "fact", Content: content, ExpiresAt: exp})
+		m, err := repo.CreateMemory(ctx, agent.Memory{UserID: userID, Kind: "fact", Content: content, ExpiresAt: exp,
+			Origin: agent.MemoryOriginUser, Status: agent.MemoryActive})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,6 +236,185 @@ func TestAgentMemoryRepository(t *testing.T) {
 	list, total, _ := repo.ListMemories(ctx, u.ID, "казан", pagination.Params{Page: 1, PerPage: 10})
 	if total != 1 || list[0].ID != city.ID {
 		t.Fatalf("%+v", list)
+	}
+
+	// An agent proposal stays out of search and count until the user approves
+	// it; approving a replacement drops the entry it supersedes.
+	proposal, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "fact", Content: "Update: живёт в Москве",
+		Origin: agent.MemoryOriginAgent, Status: agent.MemoryPending, ReplacesID: &city.ID})
+	if err != nil || proposal.Status != agent.MemoryPending || proposal.ReviewedAt != nil {
+		t.Fatalf("%+v %v", proposal, err)
+	}
+	if got, _ := repo.SearchMemories(ctx, u.ID, "москв:*", 10); len(got) != 0 {
+		t.Fatalf("pending proposal is searchable: %+v", got)
+	}
+	if n, _ := repo.CountMemories(ctx, u.ID); n != 2 {
+		t.Fatalf("pending proposal counts against the quota: %d", n)
+	}
+	if _, ok, _ := repo.ApproveMemory(ctx, other.ID, proposal.ID); ok {
+		t.Fatal("a foreign user must not approve a proposal")
+	}
+	if _, ok, _ := repo.ApproveMemory(ctx, u.ID, proposal.ID); !ok {
+		t.Fatal("approve")
+	}
+	if _, ok, _ := repo.ApproveMemory(ctx, u.ID, proposal.ID); ok {
+		t.Fatal("approving twice must report not found")
+	}
+	got, _ = repo.SearchMemories(ctx, u.ID, "москв:*", 10)
+	if len(got) != 1 || got[0].ID != proposal.ID {
+		t.Fatalf("approved proposal: %+v", got)
+	}
+	if _, err := repo.GetMemory(ctx, city.ID); !apperr.Is(err, "not_found") {
+		t.Fatalf("replaced entry must be dropped: %v", err)
+	}
+	rejected, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "fact", Content: "rejected fact",
+		Origin: agent.MemoryOriginAgent, Status: agent.MemoryPending})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, ok, _ := repo.RejectMemory(ctx, u.ID, rejected.ID); !ok || out.Status != agent.MemoryRejected {
+		t.Fatalf("%+v", out)
+	}
+	if got, _ := repo.SearchMemories(ctx, u.ID, "rejected:*", 10); len(got) != 0 {
+		t.Fatalf("rejected proposal is searchable: %+v", got)
+	}
+
+	// A pending rewrite dies with the entry it targets: approving it after a
+	// delete would recreate the forgotten text.
+	target, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "fact", Content: "Секрет компании",
+		Origin: agent.MemoryOriginUser, Status: agent.MemoryActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewrite, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "fact", Content: "Секрет компании v2",
+		Origin: agent.MemoryOriginAgent, Status: agent.MemoryPending, ReplacesID: &target.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteMemory(ctx, u.ID, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.GetMemory(ctx, rewrite.ID); !apperr.Is(err, "not_found") {
+		t.Fatalf("pending rewrite must be dropped with its target: %v", err)
+	}
+	if _, ok, _ := repo.ApproveMemory(ctx, u.ID, rewrite.ID); ok {
+		t.Fatal("a dropped rewrite must not be approvable")
+	}
+
+	// Concurrent proposals of the same text collapse into one review item.
+	tea, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "fact", Content: "Любит зелёный чай",
+		Origin: agent.MemoryOriginAgent, Status: agent.MemoryPending})
+	if err != nil {
+		t.Fatal(err)
+	}
+	teaAgain, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "preference", Content: "любит ЗЕЛЁНЫЙ чай",
+		Origin: agent.MemoryOriginAgent, Status: agent.MemoryPending})
+	if err != nil || teaAgain.ID != tea.ID {
+		t.Fatalf("pending content must be unique: %+v %v", teaAgain, err)
+	}
+
+	// A rewrite must not fold into a pending proposal that belongs to another
+	// entry: approving that proposal would edit the wrong memory.
+	alpha, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "fact", Content: "Живёт в Казани",
+		Origin: agent.MemoryOriginUser, Status: agent.MemoryActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	beta, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "fact", Content: "Живёт в Самаре",
+		Origin: agent.MemoryOriginUser, Status: agent.MemoryActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "fact", Content: "Живёт в Туле",
+		Origin: agent.MemoryOriginAgent, Status: agent.MemoryPending, ReplacesID: &beta.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "fact", Content: "живёт в туле",
+		Origin: agent.MemoryOriginAgent, Status: agent.MemoryPending, ReplacesID: &alpha.ID}); !errors.Is(err, agent.ErrPendingDuplicate) {
+		t.Fatalf("a rewrite colliding with another target's proposal: %v", err)
+	}
+	if out, err := repo.GetMemory(ctx, alpha.ID); err != nil || out.Content != "Живёт в Казани" {
+		t.Fatalf("the rejected rewrite changed its target: %+v %v", out, err)
+	}
+}
+
+func TestAgentMemoryPendingLookupsAndSiblings(t *testing.T) {
+	repo := agent.NewRepository(pool)
+	u := newUser(t)
+	base, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "fact", Content: "Живёт в Казани",
+		Origin: agent.MemoryOriginUser, Status: agent.MemoryActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "fact", Content: "Живёт в Москве",
+		Origin: agent.MemoryOriginAgent, Status: agent.MemoryPending, ReplacesID: &base.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "fact", Content: "Живёт в Самаре",
+		Origin: agent.MemoryOriginAgent, Status: agent.MemoryPending, ReplacesID: &base.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	standalone, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "preference", Content: "Любит краткие ответы",
+		Origin: agent.MemoryOriginAgent, Status: agent.MemoryPending})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if m, ok, err := repo.FindPendingMemoryByContent(ctx, u.ID, "любит КРАТКИЕ ответы"); err != nil || !ok || m.ID != standalone.ID {
+		t.Fatalf("content lookup: %+v %v %v", m, ok, err)
+	}
+	if m, ok, err := repo.FindPendingMemoryByTarget(ctx, u.ID, base.ID); err != nil || !ok ||
+		(m.ID != first.ID && m.ID != second.ID) {
+		t.Fatalf("target lookup: %+v %v %v", m, ok, err)
+	}
+	if n, err := repo.CountPendingMemories(ctx, u.ID); err != nil || n != 3 {
+		t.Fatalf("pending count: %d %v", n, err)
+	}
+
+	// Approving one of two proposals for the same entry supersedes the other.
+	approved, ok, err := repo.ApproveMemory(ctx, u.ID, first.ID)
+	if err != nil || !ok {
+		t.Fatalf("%+v %v", approved, err)
+	}
+	if approved.ReplacesID != nil || approved.Status != agent.MemoryActive {
+		t.Fatalf("the deleted target must be cleared on the returned row: %+v", approved)
+	}
+	lost, err := repo.GetMemory(ctx, second.ID)
+	if err != nil || lost.Status != agent.MemoryRejected || lost.ReviewedAt == nil {
+		t.Fatalf("sibling: %+v %v", lost, err)
+	}
+	if _, err := repo.GetMemory(ctx, base.ID); !apperr.Is(err, "not_found") {
+		t.Fatalf("superseded entry must be dropped: %v", err)
+	}
+	if m, ok, err := repo.FindPendingMemoryByTarget(ctx, u.ID, base.ID); err != nil || ok {
+		t.Fatalf("no pending proposal must remain for the target: %+v %v %v", m, ok, err)
+	}
+	if n, err := repo.CountPendingMemories(ctx, u.ID); err != nil || n != 1 {
+		t.Fatalf("pending count after approval: %d %v", n, err)
+	}
+
+	// A pending proposal can be rewritten, but an approval or rejection makes
+	// the guard fail so the agent cannot edit an already reviewed entry.
+	pending, err := repo.CreateMemory(ctx, agent.Memory{UserID: u.ID, Kind: "fact", Content: "Pending rewrite",
+		Origin: agent.MemoryOriginAgent, Status: agent.MemoryPending})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending.Content = "Pending rewrite v2"
+	if out, ok, err := repo.UpdatePendingMemory(ctx, pending); err != nil || !ok || out.Content != "Pending rewrite v2" {
+		t.Fatalf("update pending: %+v %v %v", out, ok, err)
+	}
+	if _, ok, _ := repo.RejectMemory(ctx, u.ID, pending.ID); !ok {
+		t.Fatal("reject")
+	}
+	pending.Content = "Sneaky edit"
+	if _, ok, err := repo.UpdatePendingMemory(ctx, pending); err != nil || ok {
+		t.Fatalf("reviewed proposal must not be editable: %v %v", ok, err)
+	}
+	if got, _ := repo.GetMemory(ctx, pending.ID); got.Content != "Pending rewrite v2" {
+		t.Fatalf("rejected proposal was rewritten: %+v", got)
 	}
 }
 

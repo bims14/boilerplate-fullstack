@@ -2579,6 +2579,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/memory/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve a proposed memory entry so it is used in future conversations */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentMemory"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/memory/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject a proposed memory entry */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AgentMemory"];
+                    };
+                };
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3096,6 +3180,23 @@ export interface components {
             source_execution_id: string | null;
             /** Format: date-time */
             expires_at: string | null;
+            /**
+             * @description Who produced the entry
+             * @enum {string}
+             */
+            origin: "user" | "agent";
+            /**
+             * @description Only active entries are used in prompts
+             * @enum {string}
+             */
+            status: "pending" | "active" | "rejected";
+            /**
+             * Format: uuid
+             * @description Entry this proposal replaces once approved
+             */
+            replaces_id?: string | null;
+            /** Format: date-time */
+            reviewed_at: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */

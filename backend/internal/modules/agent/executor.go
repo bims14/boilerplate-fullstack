@@ -44,6 +44,9 @@ const (
 	codeArgsChanged   = "arguments_changed"
 	codeNotAvailable  = "not_available"
 	codeCancelledTool = "cancelled"
+	// codeCheckpointFailed means the state was not persisted before the
+	// tool could run; the call is skipped to keep at-most-once semantics.
+	codeCheckpointFailed = "checkpoint_failed"
 )
 
 // Executor runs one tool call safely: lookup, permission, argument

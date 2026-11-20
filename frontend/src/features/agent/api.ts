@@ -110,3 +110,14 @@ export function useDeleteMemory() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['agent', 'memory'] }),
   })
 }
+
+export function useReviewMemory() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, approve }: { id: string; approve: boolean }) =>
+      api<AgentMemory>(`/agent/memory/${id}/${approve ? 'approve' : 'reject'}`, { method: 'POST' }),
+    // A 409 means another tab already reviewed the entry: refetch so the
+    // stale badge and buttons disappear instead of failing forever.
+    onSettled: () => qc.invalidateQueries({ queryKey: ['agent', 'memory'] }),
+  })
+}

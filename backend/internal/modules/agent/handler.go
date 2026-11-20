@@ -271,6 +271,36 @@ func (h *Handler) listMemory(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+func (h *Handler) approveMemory(w http.ResponseWriter, r *http.Request) error {
+	return h.reviewMemory(w, r, true)
+}
+
+func (h *Handler) rejectMemory(w http.ResponseWriter, r *http.Request) error {
+	return h.reviewMemory(w, r, false)
+}
+
+func (h *Handler) reviewMemory(w http.ResponseWriter, r *http.Request, approve bool) error {
+	p, err := httpx.Principal(r)
+	if err != nil {
+		return err
+	}
+	id, err := httpx.UUIDParam(r, "id")
+	if err != nil {
+		return err
+	}
+	var mem Memory
+	if approve {
+		mem, err = h.svc.ApproveMemory(r.Context(), p, id)
+	} else {
+		mem, err = h.svc.RejectMemory(r.Context(), p, id)
+	}
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, http.StatusOK, mem)
+	return nil
+}
+
 func (h *Handler) deleteMemory(w http.ResponseWriter, r *http.Request) error {
 	p, err := httpx.Principal(r)
 	if err != nil {

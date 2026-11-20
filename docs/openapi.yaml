@@ -632,6 +632,24 @@ paths:
       responses:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/memory/{id}/approve:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post:
+      tags: [agent]
+      summary: Approve a proposed memory entry so it is used in future conversations
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgentMemory" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/agent/memory/{id}/reject:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post:
+      tags: [agent]
+      summary: Reject a proposed memory entry
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgentMemory" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
 components:
   securitySchemes:
@@ -1155,7 +1173,7 @@ components:
         created_at: { type: string, format: date-time }
     AgentMemory:
       type: object
-      required: [id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at]
+      required: [id, user_id, kind, content, source_execution_id, expires_at, origin, status, reviewed_at, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         user_id: { type: string, format: uuid }
@@ -1163,6 +1181,10 @@ components:
         content: { type: string }
         source_execution_id: { type: [string, "null"], format: uuid }
         expires_at: { type: [string, "null"], format: date-time }
+        origin: { type: string, enum: [user, agent], description: Who produced the entry }
+        status: { type: string, enum: [pending, active, rejected], description: Only active entries are used in prompts }
+        replaces_id: { type: [string, "null"], format: uuid, description: Entry this proposal replaces once approved }
+        reviewed_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     AgentMemoryPage:

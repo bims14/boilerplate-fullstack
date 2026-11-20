@@ -408,6 +408,14 @@ func (s *Service) ListMemory(ctx context.Context, p *reqctx.Principal, q string,
 	return s.mem.List(ctx, p, q, pg)
 }
 
+func (s *Service) ApproveMemory(ctx context.Context, p *reqctx.Principal, id uuid.UUID) (Memory, error) {
+	return s.mem.Approve(ctx, p, id)
+}
+
+func (s *Service) RejectMemory(ctx context.Context, p *reqctx.Principal, id uuid.UUID) (Memory, error) {
+	return s.mem.Reject(ctx, p, id)
+}
+
 func (s *Service) DeleteMemory(ctx context.Context, p *reqctx.Principal, id uuid.UUID) error {
 	_, err := s.mem.Delete(ctx, p, id)
 	return err

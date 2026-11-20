@@ -346,7 +346,7 @@ func (r *Runtime) step(ctx context.Context, st *runState) error {
 		msg.Citations = cp.Citations
 	}
 	c, cancel := bg(ctx)
-	saved, err := r.repo.InsertLeased(c, msg, st.owner)
+	saved, _, err := r.repo.InsertLeased(c, msg, st.owner)
 	cancel()
 	if err != nil {
 		return err
@@ -524,12 +524,16 @@ func (r *Runtime) runTool(ctx context.Context, st *runState, t Tool, call ToolCa
 	cs := st.ex.Checkpoint.call(call.ID)
 	cs.Started = true
 	// Persist "started" before running: after a crash the call is reported
-	// as interrupted rather than executed twice.
+	// as interrupted rather than executed twice. If this write fails the tool
+	// must not run: otherwise a crash after execution would leave no trace and
+	// recovery would repeat a non-idempotent tool.
 	if err := r.setStep(ctx, st, StatusWaitingForTool, "tool:"+call.Name); err != nil {
+		cs.Started = false
 		if errors.Is(err, errLeaseLost) {
 			return failed(codeCancelledTool, "the execution moved to another process")
 		}
 		st.log.Warn("agent: cannot checkpoint before tool call", "error", err.Error())
+		return failed(codeCheckpointFailed, "the call was not started because its state could not be saved; retry later")
 	}
 	return r.exec.Execute(ctx, st.tc, ai.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments})
 }
@@ -544,18 +548,27 @@ func (r *Runtime) recordResult(ctx context.Context, st *runState, call ToolCallR
 	if len(cp.Results) > 30 {
 		cp.Results = cp.Results[len(cp.Results)-30:]
 	}
-	cp.Citations = append(cp.Citations, res.Citations...)
 	c, cancel := bg(ctx)
-	_, err := r.repo.InsertLeased(c, Message{ConversationID: ex.ConversationID, ExecutionID: &ex.ID, Role: RoleTool,
+	stored, created, err := r.repo.InsertLeased(c, Message{ConversationID: ex.ConversationID, ExecutionID: &ex.ID, Role: RoleTool,
 		Content: res.Content, ToolCallID: call.ID, ToolName: call.Name, ToolError: res.IsError, Citations: res.Citations}, st.owner)
 	cancel()
 	if err != nil {
 		return err
 	}
-	r.events.Emit(ctx, ex.ID, EventToolResult, map[string]any{"id": call.ID, "name": call.Name, "content": res.Content,
-		"is_error": res.IsError, "code": res.Code, "duration_ms": res.DurationMS, "source": res.Source})
-	if len(res.Citations) > 0 {
-		r.events.Emit(ctx, ex.ID, EventCitations, map[string]any{"items": cp.Citations})
+	cites := res.Citations
+	if !created {
+		// Another writer already stored this result; its row is what the model
+		// will read, so its citations are the ones to keep.
+		st.log.Warn("agent: tool result already recorded", "tool", call.Name, "tool_call_id", call.ID)
+		cites = stored.Citations
+	}
+	cp.Citations = append(cp.Citations, cites...)
+	if created {
+		r.events.Emit(ctx, ex.ID, EventToolResult, map[string]any{"id": call.ID, "name": call.Name, "content": res.Content,
+			"is_error": res.IsError, "code": res.Code, "duration_ms": res.DurationMS, "source": res.Source})
+		if len(cites) > 0 {
+			r.events.Emit(ctx, ex.ID, EventCitations, map[string]any{"items": cp.Citations})
+		}
 	}
 	if ex.Status != StatusRunning {
 		ex.Status, ex.CurrentStep = StatusRunning, "model"

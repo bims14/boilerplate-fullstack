@@ -255,6 +255,15 @@ const (
 	ApprovalExpired  = "expired"
 )
 
+const (
+	MemoryOriginUser  = "user"
+	MemoryOriginAgent = "agent"
+
+	MemoryPending  = "pending"
+	MemoryActive   = "active"
+	MemoryRejected = "rejected"
+)
+
 type Memory struct {
 	ID                uuid.UUID  `json:"id"`
 	UserID            uuid.UUID  `json:"user_id"`
@@ -262,8 +271,14 @@ type Memory struct {
 	Content           string     `json:"content"`
 	SourceExecutionID *uuid.UUID `json:"source_execution_id"`
 	ExpiresAt         *time.Time `json:"expires_at"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
+	// Origin is who produced the entry; content written by the agent is only
+	// replayed into prompts after the user approves it (Status active).
+	Origin     string     `json:"origin"`
+	Status     string     `json:"status"`
+	ReplacesID *uuid.UUID `json:"replaces_id,omitempty"`
+	ReviewedAt *time.Time `json:"reviewed_at"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
 var memoryKinds = map[string]bool{"fact": true, "preference": true, "context": true}

@@ -23,7 +23,7 @@ SET lease_owner = $1,
 WHERE id = $3
   AND status IN ('PENDING', 'RUNNING', 'WAITING_FOR_TOOL')
   AND cancel_requested = false
-  AND (lease_until IS NULL OR lease_until < now() OR lease_owner = $1)
+  AND (lease_until IS NULL OR lease_until < now())
 RETURNING id, conversation_id, user_id, status, mode, input, options, current_step, plan, checkpoint, finish_reason, input_tokens, output_tokens, cost_usd, model, error_code, error, attempts, cancel_requested, lease_owner, lease_until, request_id, duration_ms, started_at, completed_at, created_at, updated_at
 `
 
@@ -66,6 +66,71 @@ func (q *Queries) AcquireAgentExecutionLease(ctx context.Context, arg AcquireAge
 		&i.CompletedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const approveAgentMemory = `-- name: ApproveAgentMemory :one
+WITH target AS (
+    UPDATE agent_memories AS m
+    SET status = 'active', reviewed_at = now(), updated_at = now()
+    WHERE m.id = $1 AND m.user_id = $2 AND m.status = 'pending'
+    RETURNING m.id, m.user_id, m.kind, m.content, m.source_execution_id, m.search, m.expires_at, m.created_at, m.updated_at, m.origin, m.status, m.reviewed_at, m.replaces_id
+), removed AS (
+    DELETE FROM agent_memories AS d USING target AS t WHERE d.id = t.replaces_id
+), siblings AS (
+    -- Two proposals for the same entry must not both become active: approving
+    -- one supersedes the other. Data-modifying CTEs run even when unreferenced.
+    UPDATE agent_memories AS s
+    SET status = 'rejected', reviewed_at = now(), updated_at = now()
+    FROM target AS t
+    WHERE t.replaces_id IS NOT NULL AND s.replaces_id = t.replaces_id
+      AND s.id <> t.id AND s.status = 'pending'
+)
+SELECT id, user_id, kind, content, source_execution_id, search, expires_at, created_at, updated_at, origin, status, reviewed_at, replaces_id FROM target
+`
+
+type ApproveAgentMemoryParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+type ApproveAgentMemoryRow struct {
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	Kind              string
+	Content           string
+	SourceExecutionID *uuid.UUID
+	Search            interface{}
+	ExpiresAt         *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	Origin            string
+	Status            string
+	ReviewedAt        *time.Time
+	ReplacesID        *uuid.UUID
+}
+
+// The final SELECT reads the snapshot taken before the CTEs ran, so the
+// repository clears replaces_id on the returned value: the FK nulls it when
+// the superseded entry is deleted.
+func (q *Queries) ApproveAgentMemory(ctx context.Context, arg ApproveAgentMemoryParams) (ApproveAgentMemoryRow, error) {
+	row := q.db.QueryRow(ctx, approveAgentMemory, arg.ID, arg.UserID)
+	var i ApproveAgentMemoryRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Kind,
+		&i.Content,
+		&i.SourceExecutionID,
+		&i.Search,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Origin,
+		&i.Status,
+		&i.ReviewedAt,
+		&i.ReplacesID,
 	)
 	return i, err
 }
@@ -129,6 +194,25 @@ func (q *Queries) CountActiveAgentExecutions(ctx context.Context, userID uuid.UU
 	return count, err
 }
 
+const countActiveAgentMemories = `-- name: CountActiveAgentMemories :one
+SELECT count(*) FROM agent_memories
+WHERE user_id = $1 AND status = 'active' AND (expires_at IS NULL OR expires_at > now())
+  AND ($2::text = '' OR content ILIKE '%' || $2::text || '%')
+`
+
+type CountActiveAgentMemoriesParams struct {
+	UserID uuid.UUID
+	Q      string
+}
+
+// Counts active entries only: pending proposals do not consume the quota.
+func (q *Queries) CountActiveAgentMemories(ctx context.Context, arg CountActiveAgentMemoriesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveAgentMemories, arg.UserID, arg.Q)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countAgentApprovals = `-- name: CountAgentApprovals :one
 SELECT count(*) FROM agent_approvals
 WHERE user_id = $1 AND ($2::text = '' OR status = $2)
@@ -157,19 +241,34 @@ func (q *Queries) CountAgentConversations(ctx context.Context, userID uuid.UUID)
 	return count, err
 }
 
-const countAgentMemories = `-- name: CountAgentMemories :one
+const countLiveAgentMemories = `-- name: CountLiveAgentMemories :one
 SELECT count(*) FROM agent_memories
 WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > now())
   AND ($2::text = '' OR content ILIKE '%' || $2::text || '%')
 `
 
-type CountAgentMemoriesParams struct {
+type CountLiveAgentMemoriesParams struct {
 	UserID uuid.UUID
 	Q      string
 }
 
-func (q *Queries) CountAgentMemories(ctx context.Context, arg CountAgentMemoriesParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countAgentMemories, arg.UserID, arg.Q)
+// Pagination total for the review list: every row ListAgentMemories returns.
+func (q *Queries) CountLiveAgentMemories(ctx context.Context, arg CountLiveAgentMemoriesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countLiveAgentMemories, arg.UserID, arg.Q)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPendingAgentMemories = `-- name: CountPendingAgentMemories :one
+SELECT count(*) FROM agent_memories
+WHERE user_id = $1 AND status = 'pending' AND (expires_at IS NULL OR expires_at > now())
+`
+
+// Bounds the review queue so an agent that proposes endlessly cannot grow the
+// table without limit.
+func (q *Queries) CountPendingAgentMemories(ctx context.Context, userID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingAgentMemories, userID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -309,8 +408,9 @@ func (q *Queries) CreateAgentExecution(ctx context.Context, arg CreateAgentExecu
 
 const createAgentMemory = `-- name: CreateAgentMemory :one
 
-INSERT INTO agent_memories (user_id, kind, content, source_execution_id, expires_at)
-VALUES ($1, $2, $3, $4, $5) RETURNING id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at
+INSERT INTO agent_memories (user_id, kind, content, source_execution_id, expires_at, origin, status, replaces_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id, user_id, kind, content, source_execution_id, search, expires_at, created_at, updated_at, origin, status, reviewed_at, replaces_id
 `
 
 type CreateAgentMemoryParams struct {
@@ -319,38 +419,41 @@ type CreateAgentMemoryParams struct {
 	Content           string
 	SourceExecutionID *uuid.UUID
 	ExpiresAt         *time.Time
-}
-
-type CreateAgentMemoryRow struct {
-	ID                uuid.UUID
-	UserID            uuid.UUID
-	Kind              string
-	Content           string
-	SourceExecutionID *uuid.UUID
-	ExpiresAt         *time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	Origin            string
+	Status            string
+	ReplacesID        *uuid.UUID
 }
 
 // ---- long-term memory ----
-func (q *Queries) CreateAgentMemory(ctx context.Context, arg CreateAgentMemoryParams) (CreateAgentMemoryRow, error) {
+// Agent writes are proposals: they stay pending until the user reviews
+// them, so text that came from a model or a document never reaches a prompt
+// unreviewed. status/origin of rows written by the user are set by the caller.
+func (q *Queries) CreateAgentMemory(ctx context.Context, arg CreateAgentMemoryParams) (AgentMemory, error) {
 	row := q.db.QueryRow(ctx, createAgentMemory,
 		arg.UserID,
 		arg.Kind,
 		arg.Content,
 		arg.SourceExecutionID,
 		arg.ExpiresAt,
+		arg.Origin,
+		arg.Status,
+		arg.ReplacesID,
 	)
-	var i CreateAgentMemoryRow
+	var i AgentMemory
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
 		&i.Kind,
 		&i.Content,
 		&i.SourceExecutionID,
+		&i.Search,
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Origin,
+		&i.Status,
+		&i.ReviewedAt,
+		&i.ReplacesID,
 	)
 	return i, err
 }
@@ -401,11 +504,18 @@ func (q *Queries) DeleteAgentConversation(ctx context.Context, id uuid.UUID) (in
 }
 
 const deleteAgentMemory = `-- name: DeleteAgentMemory :execrows
-DELETE FROM agent_memories WHERE id = $1
+DELETE FROM agent_memories WHERE user_id = $1 AND (id = $2 OR replaces_id = $2)
 `
 
-func (q *Queries) DeleteAgentMemory(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteAgentMemory, id)
+type DeleteAgentMemoryParams struct {
+	UserID uuid.UUID
+	ID     uuid.UUID
+}
+
+// A rewrite that is still pending must die with the entry it targets:
+// otherwise approving it after the delete would recreate the forgotten text.
+func (q *Queries) DeleteAgentMemory(ctx context.Context, arg DeleteAgentMemoryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAgentMemory, arg.UserID, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -517,9 +627,8 @@ func (q *Queries) FailAbandonedAgentExecution(ctx context.Context, arg FailAband
 }
 
 const findAgentMemoryByContent = `-- name: FindAgentMemoryByContent :one
-SELECT id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at
-FROM agent_memories WHERE user_id = $1 AND lower(content) = lower($2::text)
-  AND (expires_at IS NULL OR expires_at > now())
+SELECT id, user_id, kind, content, source_execution_id, search, expires_at, created_at, updated_at, origin, status, reviewed_at, replaces_id FROM agent_memories WHERE user_id = $1 AND lower(content) = lower($2::text)
+  AND status = 'active' AND (expires_at IS NULL OR expires_at > now())
 LIMIT 1
 `
 
@@ -528,29 +637,92 @@ type FindAgentMemoryByContentParams struct {
 	Content string
 }
 
-type FindAgentMemoryByContentRow struct {
-	ID                uuid.UUID
-	UserID            uuid.UUID
-	Kind              string
-	Content           string
-	SourceExecutionID *uuid.UUID
-	ExpiresAt         *time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-}
-
-func (q *Queries) FindAgentMemoryByContent(ctx context.Context, arg FindAgentMemoryByContentParams) (FindAgentMemoryByContentRow, error) {
+// Only active entries count for deduplication: a pending proposal must not
+// hide or revive a rejected entry.
+func (q *Queries) FindAgentMemoryByContent(ctx context.Context, arg FindAgentMemoryByContentParams) (AgentMemory, error) {
 	row := q.db.QueryRow(ctx, findAgentMemoryByContent, arg.UserID, arg.Content)
-	var i FindAgentMemoryByContentRow
+	var i AgentMemory
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
 		&i.Kind,
 		&i.Content,
 		&i.SourceExecutionID,
+		&i.Search,
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Origin,
+		&i.Status,
+		&i.ReviewedAt,
+		&i.ReplacesID,
+	)
+	return i, err
+}
+
+const findPendingAgentMemoryByContent = `-- name: FindPendingAgentMemoryByContent :one
+SELECT id, user_id, kind, content, source_execution_id, search, expires_at, created_at, updated_at, origin, status, reviewed_at, replaces_id FROM agent_memories WHERE user_id = $1 AND lower(content) = lower($2::text)
+  AND status = 'pending' AND (expires_at IS NULL OR expires_at > now())
+LIMIT 1
+`
+
+type FindPendingAgentMemoryByContentParams struct {
+	UserID  uuid.UUID
+	Content string
+}
+
+// Repeated proposals of the same text collapse into one review item.
+func (q *Queries) FindPendingAgentMemoryByContent(ctx context.Context, arg FindPendingAgentMemoryByContentParams) (AgentMemory, error) {
+	row := q.db.QueryRow(ctx, findPendingAgentMemoryByContent, arg.UserID, arg.Content)
+	var i AgentMemory
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Kind,
+		&i.Content,
+		&i.SourceExecutionID,
+		&i.Search,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Origin,
+		&i.Status,
+		&i.ReviewedAt,
+		&i.ReplacesID,
+	)
+	return i, err
+}
+
+const findPendingAgentMemoryByTarget = `-- name: FindPendingAgentMemoryByTarget :one
+SELECT id, user_id, kind, content, source_execution_id, search, expires_at, created_at, updated_at, origin, status, reviewed_at, replaces_id FROM agent_memories WHERE user_id = $1 AND replaces_id = $2 AND status = 'pending'
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type FindPendingAgentMemoryByTargetParams struct {
+	UserID     uuid.UUID
+	ReplacesID *uuid.UUID
+}
+
+// Repeated updates of the same entry collapse into one proposal, so a
+// recovered or looping execution cannot flood the review queue.
+func (q *Queries) FindPendingAgentMemoryByTarget(ctx context.Context, arg FindPendingAgentMemoryByTargetParams) (AgentMemory, error) {
+	row := q.db.QueryRow(ctx, findPendingAgentMemoryByTarget, arg.UserID, arg.ReplacesID)
+	var i AgentMemory
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Kind,
+		&i.Content,
+		&i.SourceExecutionID,
+		&i.Search,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Origin,
+		&i.Status,
+		&i.ReviewedAt,
+		&i.ReplacesID,
 	)
 	return i, err
 }
@@ -639,33 +811,58 @@ func (q *Queries) GetAgentExecution(ctx context.Context, id uuid.UUID) (AgentExe
 }
 
 const getAgentMemory = `-- name: GetAgentMemory :one
-SELECT id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at
-FROM agent_memories WHERE id = $1
+SELECT id, user_id, kind, content, source_execution_id, search, expires_at, created_at, updated_at, origin, status, reviewed_at, replaces_id FROM agent_memories WHERE id = $1
 `
 
-type GetAgentMemoryRow struct {
-	ID                uuid.UUID
-	UserID            uuid.UUID
-	Kind              string
-	Content           string
-	SourceExecutionID *uuid.UUID
-	ExpiresAt         *time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-}
-
-func (q *Queries) GetAgentMemory(ctx context.Context, id uuid.UUID) (GetAgentMemoryRow, error) {
+func (q *Queries) GetAgentMemory(ctx context.Context, id uuid.UUID) (AgentMemory, error) {
 	row := q.db.QueryRow(ctx, getAgentMemory, id)
-	var i GetAgentMemoryRow
+	var i AgentMemory
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
 		&i.Kind,
 		&i.Content,
 		&i.SourceExecutionID,
+		&i.Search,
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Origin,
+		&i.Status,
+		&i.ReviewedAt,
+		&i.ReplacesID,
+	)
+	return i, err
+}
+
+const getAgentToolResult = `-- name: GetAgentToolResult :one
+SELECT id, seq, conversation_id, execution_id, role, content, tool_calls, tool_call_id, tool_name, tool_error, provider_data, citations, created_at FROM agent_messages
+WHERE execution_id = $1 AND role = 'tool' AND tool_call_id = $2
+LIMIT 1
+`
+
+type GetAgentToolResultParams struct {
+	ExecutionID *uuid.UUID
+	ToolCallID  string
+}
+
+func (q *Queries) GetAgentToolResult(ctx context.Context, arg GetAgentToolResultParams) (AgentMessage, error) {
+	row := q.db.QueryRow(ctx, getAgentToolResult, arg.ExecutionID, arg.ToolCallID)
+	var i AgentMessage
+	err := row.Scan(
+		&i.ID,
+		&i.Seq,
+		&i.ConversationID,
+		&i.ExecutionID,
+		&i.Role,
+		&i.Content,
+		&i.ToolCalls,
+		&i.ToolCallID,
+		&i.ToolName,
+		&i.ToolError,
+		&i.ProviderData,
+		&i.Citations,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -1125,8 +1322,7 @@ func (q *Queries) ListAgentExecutionsByConversation(ctx context.Context, arg Lis
 }
 
 const listAgentMemories = `-- name: ListAgentMemories :many
-SELECT id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at
-FROM agent_memories
+SELECT id, user_id, kind, content, source_execution_id, search, expires_at, created_at, updated_at, origin, status, reviewed_at, replaces_id FROM agent_memories
 WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > now())
   AND ($2::text = '' OR content ILIKE '%' || $2::text || '%')
 ORDER BY updated_at DESC, id
@@ -1140,18 +1336,9 @@ type ListAgentMemoriesParams struct {
 	Lim    int32
 }
 
-type ListAgentMemoriesRow struct {
-	ID                uuid.UUID
-	UserID            uuid.UUID
-	Kind              string
-	Content           string
-	SourceExecutionID *uuid.UUID
-	ExpiresAt         *time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-}
-
-func (q *Queries) ListAgentMemories(ctx context.Context, arg ListAgentMemoriesParams) ([]ListAgentMemoriesRow, error) {
+// Lists every live entry, including pending and rejected ones, so the user
+// can review what the assistant tried to remember.
+func (q *Queries) ListAgentMemories(ctx context.Context, arg ListAgentMemoriesParams) ([]AgentMemory, error) {
 	rows, err := q.db.Query(ctx, listAgentMemories,
 		arg.UserID,
 		arg.Q,
@@ -1162,18 +1349,23 @@ func (q *Queries) ListAgentMemories(ctx context.Context, arg ListAgentMemoriesPa
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListAgentMemoriesRow{}
+	items := []AgentMemory{}
 	for rows.Next() {
-		var i ListAgentMemoriesRow
+		var i AgentMemory
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
 			&i.Kind,
 			&i.Content,
 			&i.SourceExecutionID,
+			&i.Search,
 			&i.ExpiresAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Origin,
+			&i.Status,
+			&i.ReviewedAt,
+			&i.ReplacesID,
 		); err != nil {
 			return nil, err
 		}
@@ -1289,6 +1481,38 @@ func (q *Queries) ListStaleAgentExecutions(ctx context.Context, arg ListStaleAge
 		return nil, err
 	}
 	return items, nil
+}
+
+const rejectAgentMemory = `-- name: RejectAgentMemory :one
+UPDATE agent_memories SET status = 'rejected', reviewed_at = now(), updated_at = now()
+WHERE id = $1 AND user_id = $2 AND status = 'pending'
+RETURNING id, user_id, kind, content, source_execution_id, search, expires_at, created_at, updated_at, origin, status, reviewed_at, replaces_id
+`
+
+type RejectAgentMemoryParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) RejectAgentMemory(ctx context.Context, arg RejectAgentMemoryParams) (AgentMemory, error) {
+	row := q.db.QueryRow(ctx, rejectAgentMemory, arg.ID, arg.UserID)
+	var i AgentMemory
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Kind,
+		&i.Content,
+		&i.SourceExecutionID,
+		&i.Search,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Origin,
+		&i.Status,
+		&i.ReviewedAt,
+		&i.ReplacesID,
+	)
+	return i, err
 }
 
 const rejectPendingAgentApprovals = `-- name: RejectPendingAgentApprovals :exec
@@ -1473,9 +1697,8 @@ func (q *Queries) SaveAgentExecution(ctx context.Context, arg SaveAgentExecution
 }
 
 const searchAgentMemories = `-- name: SearchAgentMemories :many
-SELECT id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at
-FROM agent_memories
-WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > now())
+SELECT id, user_id, kind, content, source_execution_id, search, expires_at, created_at, updated_at, origin, status, reviewed_at, replaces_id FROM agent_memories
+WHERE user_id = $1 AND status = 'active' AND (expires_at IS NULL OR expires_at > now())
   AND ($2::text = '' OR search @@ to_tsquery('simple', $2::text))
 ORDER BY CASE WHEN $2::text = '' THEN 0
               ELSE ts_rank(search, to_tsquery('simple', $2::text)) END DESC,
@@ -1489,37 +1712,32 @@ type SearchAgentMemoriesParams struct {
 	Lim    int32
 }
 
-type SearchAgentMemoriesRow struct {
-	ID                uuid.UUID
-	UserID            uuid.UUID
-	Kind              string
-	Content           string
-	SourceExecutionID *uuid.UUID
-	ExpiresAt         *time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-}
-
 // Relevance search: full-text match over any of the query words, ranked,
 // then the most recent memories. `tsq` is built from sanitized words.
-func (q *Queries) SearchAgentMemories(ctx context.Context, arg SearchAgentMemoriesParams) ([]SearchAgentMemoriesRow, error) {
+// Only active entries are ever replayed into a prompt.
+func (q *Queries) SearchAgentMemories(ctx context.Context, arg SearchAgentMemoriesParams) ([]AgentMemory, error) {
 	rows, err := q.db.Query(ctx, searchAgentMemories, arg.UserID, arg.Tsq, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []SearchAgentMemoriesRow{}
+	items := []AgentMemory{}
 	for rows.Next() {
-		var i SearchAgentMemoriesRow
+		var i AgentMemory
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
 			&i.Kind,
 			&i.Content,
 			&i.SourceExecutionID,
+			&i.Search,
 			&i.ExpiresAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Origin,
+			&i.Status,
+			&i.ReviewedAt,
+			&i.ReplacesID,
 		); err != nil {
 			return nil, err
 		}
@@ -1558,7 +1776,7 @@ func (q *Queries) UpdateAgentConversationSummary(ctx context.Context, arg Update
 const updateAgentMemory = `-- name: UpdateAgentMemory :one
 UPDATE agent_memories SET kind = $2, content = $3, expires_at = $4, updated_at = now()
 WHERE id = $1
-RETURNING id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at
+RETURNING id, user_id, kind, content, source_execution_id, search, expires_at, created_at, updated_at, origin, status, reviewed_at, replaces_id
 `
 
 type UpdateAgentMemoryParams struct {
@@ -1568,34 +1786,71 @@ type UpdateAgentMemoryParams struct {
 	ExpiresAt *time.Time
 }
 
-type UpdateAgentMemoryRow struct {
-	ID                uuid.UUID
-	UserID            uuid.UUID
-	Kind              string
-	Content           string
-	SourceExecutionID *uuid.UUID
-	ExpiresAt         *time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-}
-
-func (q *Queries) UpdateAgentMemory(ctx context.Context, arg UpdateAgentMemoryParams) (UpdateAgentMemoryRow, error) {
+// Rewrites an active entry (used by the approval of an update proposal too).
+func (q *Queries) UpdateAgentMemory(ctx context.Context, arg UpdateAgentMemoryParams) (AgentMemory, error) {
 	row := q.db.QueryRow(ctx, updateAgentMemory,
 		arg.ID,
 		arg.Kind,
 		arg.Content,
 		arg.ExpiresAt,
 	)
-	var i UpdateAgentMemoryRow
+	var i AgentMemory
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
 		&i.Kind,
 		&i.Content,
 		&i.SourceExecutionID,
+		&i.Search,
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Origin,
+		&i.Status,
+		&i.ReviewedAt,
+		&i.ReplacesID,
+	)
+	return i, err
+}
+
+const updatePendingAgentMemory = `-- name: UpdatePendingAgentMemory :one
+UPDATE agent_memories SET kind = $2, content = $3, expires_at = $4, updated_at = now()
+WHERE id = $1 AND status = 'pending'
+RETURNING id, user_id, kind, content, source_execution_id, search, expires_at, created_at, updated_at, origin, status, reviewed_at, replaces_id
+`
+
+type UpdatePendingAgentMemoryParams struct {
+	ID        uuid.UUID
+	Kind      string
+	Content   string
+	ExpiresAt *time.Time
+}
+
+// Rewrites a proposal that is still pending. The status guard keeps a
+// concurrent approval from turning the agent's next edit into an unreviewed
+// change of an active entry.
+func (q *Queries) UpdatePendingAgentMemory(ctx context.Context, arg UpdatePendingAgentMemoryParams) (AgentMemory, error) {
+	row := q.db.QueryRow(ctx, updatePendingAgentMemory,
+		arg.ID,
+		arg.Kind,
+		arg.Content,
+		arg.ExpiresAt,
+	)
+	var i AgentMemory
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Kind,
+		&i.Content,
+		&i.SourceExecutionID,
+		&i.Search,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Origin,
+		&i.Status,
+		&i.ReviewedAt,
+		&i.ReplacesID,
 	)
 	return i, err
 }

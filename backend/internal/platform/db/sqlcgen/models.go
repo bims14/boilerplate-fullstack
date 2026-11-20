@@ -85,6 +85,10 @@ type AgentMemory struct {
 	ExpiresAt         *time.Time
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
+	Origin            string
+	Status            string
+	ReviewedAt        *time.Time
+	ReplacesID        *uuid.UUID
 }
 
 type AgentMessage struct {

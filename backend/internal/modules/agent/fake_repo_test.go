@@ -149,14 +149,26 @@ func (r *fakeRepo) InsertMessage(_ context.Context, m Message) (Message, error) 
 	return m, nil
 }
 
-func (r *fakeRepo) InsertLeased(ctx context.Context, m Message, owner string) (Message, error) {
+func (r *fakeRepo) InsertLeased(ctx context.Context, m Message, owner string) (Message, bool, error) {
 	r.mu.Lock()
 	e, ok := r.execs[*m.ExecutionID]
-	r.mu.Unlock()
 	if !ok || e.LeaseOwner != owner {
-		return Message{}, errLeaseLost
+		r.mu.Unlock()
+		return Message{}, false, errLeaseLost
 	}
-	return r.InsertMessage(ctx, m)
+	if m.Role == RoleTool && m.ToolCallID != "" {
+		for _, other := range r.msgs {
+			if other.ExecutionID != nil && *other.ExecutionID == *m.ExecutionID &&
+				other.Role == RoleTool && other.ToolCallID == m.ToolCallID {
+				found := clone2(other)
+				r.mu.Unlock()
+				return found, false, nil
+			}
+		}
+	}
+	r.mu.Unlock()
+	msg, err := r.InsertMessage(ctx, m)
+	return msg, err == nil, err
 }
 
 // clone2 keeps ProviderData (hidden from JSON) while deep-copying the rest.
@@ -272,7 +284,7 @@ func (r *fakeRepo) AcquireLease(_ context.Context, id uuid.UUID, owner string, t
 	e, ok := r.execs[id]
 	now := r.now()
 	if !ok || !runnableStatuses[e.Status] || e.CancelRequested ||
-		(e.LeaseUntil != nil && !e.LeaseUntil.Before(now) && e.LeaseOwner != owner) {
+		(e.LeaseUntil != nil && !e.LeaseUntil.Before(now)) {
 		return Execution{}, errNotAcquired
 	}
 	until := now.Add(ttl)
@@ -512,10 +524,31 @@ func (r *fakeRepo) RejectPendingApprovals(_ context.Context, executionID uuid.UU
 
 func (r *fakeRepo) live(m Memory) bool { return m.ExpiresAt == nil || m.ExpiresAt.After(r.now()) }
 
+func (r *fakeRepo) active(m Memory) bool { return r.live(m) && m.Status == MemoryActive }
+
 func (r *fakeRepo) CreateMemory(_ context.Context, m Memory) (Memory, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
+	if m.Origin == "" {
+		m.Origin = MemoryOriginAgent
+	}
+	if m.Status == "" {
+		m.Status = MemoryPending
+	}
+	// Mirrors agent_memories_pending_content_idx: one pending review item per
+	// user and text. A rewrite only folds into a proposal for the same target;
+	// adopting another entry's proposal would apply the edit elsewhere.
+	if m.Status == MemoryPending {
+		for _, other := range r.memories {
+			if other.UserID == m.UserID && other.Status == MemoryPending && strings.EqualFold(other.Content, m.Content) {
+				if m.ReplacesID != nil && (other.ReplacesID == nil || *other.ReplacesID != *m.ReplacesID) {
+					return Memory{}, ErrPendingDuplicate
+				}
+				return other, nil
+			}
+		}
+	}
 	m.ID, m.CreatedAt, m.UpdatedAt = uuid.New(), now, now
 	r.memories[m.ID] = m
 	return m, nil
@@ -535,7 +568,29 @@ func (r *fakeRepo) FindMemoryByContent(_ context.Context, userID uuid.UUID, cont
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, m := range r.memories {
-		if m.UserID == userID && strings.EqualFold(m.Content, content) && r.live(m) {
+		if m.UserID == userID && strings.EqualFold(m.Content, content) && r.active(m) {
+			return m, true, nil
+		}
+	}
+	return Memory{}, false, nil
+}
+
+func (r *fakeRepo) FindPendingMemoryByContent(_ context.Context, userID uuid.UUID, content string) (Memory, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, m := range r.memories {
+		if m.UserID == userID && m.Status == MemoryPending && r.live(m) && strings.EqualFold(m.Content, content) {
+			return m, true, nil
+		}
+	}
+	return Memory{}, false, nil
+}
+
+func (r *fakeRepo) FindPendingMemoryByTarget(_ context.Context, userID, targetID uuid.UUID) (Memory, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, m := range r.memories {
+		if m.UserID == userID && m.Status == MemoryPending && m.ReplacesID != nil && *m.ReplacesID == targetID {
 			return m, true, nil
 		}
 	}
@@ -554,13 +609,75 @@ func (r *fakeRepo) UpdateMemory(_ context.Context, in Memory) (Memory, error) {
 	return m, nil
 }
 
-func (r *fakeRepo) DeleteMemory(_ context.Context, id uuid.UUID) error {
+func (r *fakeRepo) UpdatePendingMemory(_ context.Context, in Memory) (Memory, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.memories[id]; !ok {
+	m, ok := r.memories[in.ID]
+	if !ok || m.Status != MemoryPending {
+		return Memory{}, false, nil
+	}
+	for id, other := range r.memories {
+		if id != m.ID && other.UserID == m.UserID && other.Status == MemoryPending && strings.EqualFold(other.Content, in.Content) {
+			return Memory{}, false, ErrPendingDuplicate
+		}
+	}
+	m.Kind, m.Content, m.ExpiresAt, m.UpdatedAt = in.Kind, in.Content, in.ExpiresAt, r.now()
+	r.memories[in.ID] = m
+	return m, true, nil
+}
+
+func (r *fakeRepo) ApproveMemory(_ context.Context, userID, id uuid.UUID) (Memory, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m, ok := r.memories[id]
+	if !ok || m.UserID != userID || m.Status != MemoryPending {
+		return Memory{}, false, nil
+	}
+	now := r.now()
+	m.Status, m.ReviewedAt, m.UpdatedAt = MemoryActive, &now, now
+	target := m.ReplacesID
+	if target != nil {
+		delete(r.memories, *target)
+		// Mirrors the ON DELETE SET NULL cascade in Postgres.
+		m.ReplacesID = nil
+	}
+	// A concurrent proposal for the same entry must not become active too.
+	for otherID, other := range r.memories {
+		if other.Status == MemoryPending && other.ReplacesID != nil && target != nil && *other.ReplacesID == *target {
+			other.Status, other.ReviewedAt, other.UpdatedAt = MemoryRejected, &now, now
+			r.memories[otherID] = other
+		}
+	}
+	r.memories[id] = m
+	return m, true, nil
+}
+
+func (r *fakeRepo) RejectMemory(_ context.Context, userID, id uuid.UUID) (Memory, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m, ok := r.memories[id]
+	if !ok || m.UserID != userID || m.Status != MemoryPending {
+		return Memory{}, false, nil
+	}
+	now := r.now()
+	m.Status, m.ReviewedAt, m.UpdatedAt = MemoryRejected, &now, now
+	r.memories[id] = m
+	return m, true, nil
+}
+
+func (r *fakeRepo) DeleteMemory(_ context.Context, userID, id uuid.UUID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m, ok := r.memories[id]
+	if !ok || m.UserID != userID {
 		return apperr.NotFound("memory")
 	}
 	delete(r.memories, id)
+	for otherID, other := range r.memories {
+		if other.ReplacesID != nil && *other.ReplacesID == id {
+			delete(r.memories, otherID)
+		}
+	}
 	return nil
 }
 
@@ -575,6 +692,16 @@ func (r *fakeRepo) userMemories(userID uuid.UUID) []Memory {
 	return out
 }
 
+func (r *fakeRepo) activeMemories(userID uuid.UUID) []Memory {
+	var out []Memory
+	for _, m := range r.userMemories(userID) {
+		if m.Status == MemoryActive {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 func (r *fakeRepo) ListMemories(_ context.Context, userID uuid.UUID, q string, pg pagination.Params) ([]Memory, int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -584,13 +711,34 @@ func (r *fakeRepo) ListMemories(_ context.Context, userID uuid.UUID, q string, p
 			out = append(out, m)
 		}
 	}
-	return out, int64(len(out)), nil
+	total := int64(len(out))
+	from := int(pg.Offset())
+	if from > len(out) {
+		from = len(out)
+	}
+	to := from + int(pg.Limit())
+	if to > len(out) {
+		to = len(out)
+	}
+	return out[from:to], total, nil
 }
 
 func (r *fakeRepo) CountMemories(_ context.Context, userID uuid.UUID) (int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return int64(len(r.userMemories(userID))), nil
+	return int64(len(r.activeMemories(userID))), nil
+}
+
+func (r *fakeRepo) CountPendingMemories(_ context.Context, userID uuid.UUID) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var n int64
+	for _, m := range r.memories {
+		if m.UserID == userID && m.Status == MemoryPending && r.live(m) {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // SearchMemories approximates the FTS query: any prefix term matches.
@@ -604,7 +752,7 @@ func (r *fakeRepo) SearchMemories(_ context.Context, userID uuid.UUID, tsq strin
 		}
 	}
 	var out []Memory
-	for _, m := range r.userMemories(userID) {
+	for _, m := range r.activeMemories(userID) {
 		match := len(terms) == 0
 		for _, t := range terms {
 			if strings.Contains(strings.ToLower(m.Content), t) {

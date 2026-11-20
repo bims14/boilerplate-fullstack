@@ -138,6 +138,61 @@ func TestHandlerMemoryAndConfig(t *testing.T) {
 	}
 }
 
+func TestHandlerMemoryReview(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	prop, _, err := e.svc.mem.Propose(bgCtx, e.alice, nil, "preference", "Любит краткие ответы", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prop.Status != MemoryPending || prop.Origin != MemoryOriginAgent {
+		t.Fatalf("%+v", prop)
+	}
+	alice := e.router(e.alice)
+
+	// Anonymous: 401; authenticated without agent:use: 403.
+	review := "/agent/memory/" + prop.ID.String() + "/approve"
+	testutil.Want(t, testutil.Do(t, e.router(nil), http.MethodPost, review, nil), http.StatusUnauthorized)
+	noPerm := e.router(reqctx.NewPrincipal(uuid.New(), "x@example.com", "ai:use"))
+	testutil.Want(t, testutil.Do(t, noPerm, http.MethodPost, review, nil), http.StatusForbidden)
+
+	testutil.Want(t, testutil.Do(t, alice, http.MethodPost, "/agent/memory/not-a-uuid/approve", nil), http.StatusBadRequest)
+	// Foreign resources look like they do not exist.
+	testutil.Want(t, testutil.Do(t, e.router(e.bob), http.MethodPost, review, nil), http.StatusNotFound)
+	testutil.Want(t, testutil.Do(t, e.router(e.bob), http.MethodPost, "/agent/memory/"+prop.ID.String()+"/reject", nil), http.StatusNotFound)
+	// The pending entry is visible to its owner but not searched until approved.
+	list := testutil.Decode[pagination.Response[Memory]](t, testutil.Do(t, alice, http.MethodGet, "/agent/memory", nil))
+	if list.Meta.Total != 1 || len(list.Items) != 1 || list.Items[0].Status != MemoryPending {
+		t.Fatalf("%+v", list)
+	}
+
+	rec := testutil.Do(t, alice, http.MethodPost, review, nil)
+	testutil.Want(t, rec, http.StatusOK)
+	approved := testutil.Decode[Memory](t, rec)
+	if approved.ID != prop.ID || approved.Status != MemoryActive || approved.Origin != MemoryOriginAgent || approved.ReviewedAt == nil {
+		t.Fatalf("%+v", approved)
+	}
+	// Reviewing twice is a conflict, not a silent no-op.
+	rec = testutil.Do(t, alice, http.MethodPost, review, nil)
+	testutil.Want(t, rec, http.StatusConflict)
+	if code := testutil.ErrorCode(t, rec); code != "agent_memory_not_pending" {
+		t.Fatalf("%s", code)
+	}
+	testutil.Want(t, testutil.Do(t, alice, http.MethodPost, "/agent/memory/"+prop.ID.String()+"/reject", nil), http.StatusConflict)
+
+	// Rejection keeps the entry for the audit trail and marks it rejected.
+	rej, _, err := e.svc.mem.Propose(bgCtx, e.alice, nil, "fact", "Работает над шаблоном", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = testutil.Do(t, alice, http.MethodPost, "/agent/memory/"+rej.ID.String()+"/reject", nil)
+	testutil.Want(t, rec, http.StatusOK)
+	rejected := testutil.Decode[Memory](t, rec)
+	if rejected.ID != rej.ID || rejected.Status != MemoryRejected || rejected.ReviewedAt == nil {
+		t.Fatalf("%+v", rejected)
+	}
+	testutil.Want(t, testutil.Do(t, alice, http.MethodPost, "/agent/memory/"+rej.ID.String()+"/reject", nil), http.StatusConflict)
+}
+
 func TestHandlerStream(t *testing.T) {
 	e := newEnv(t, envOpt{model: approvalModel()})
 	srv := httptest.NewServer(e.router(e.alice))

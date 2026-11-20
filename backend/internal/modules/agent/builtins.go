@@ -58,8 +58,8 @@ func registerBuiltins(reg *Registry, mem *MemoryManager, rag ai.Retriever, cfg C
 	}
 	reg.MustRegisterBuiltin(Tool{
 		Name: "memory_save",
-		Description: "Saves a durable fact or preference about the user to long-term memory, available in future " +
-			"conversations. Only for things the user would expect you to remember. Never secrets.",
+		Description: "Proposes a durable fact or preference about the user for long-term memory, available in future " +
+			"conversations after the user approves it. Only for things the user would expect you to remember. Never secrets.",
 		Permission: PermUse,
 		Schema: json.RawMessage(`{"type":"object","properties":{` +
 			`"content":{"type":"string","minLength":3,"maxLength":500},` +
@@ -74,16 +74,19 @@ func registerBuiltins(reg *Registry, mem *MemoryManager, rag ai.Retriever, cfg C
 		}
 		_ = json.Unmarshal(args, &in)
 		src := tc.ExecutionID
-		m, created, err := mem.Save(ctx, tc.Principal, &src, in.Kind, in.Content, in.TTLDays)
+		m, created, err := mem.Propose(ctx, tc.Principal, &src, in.Kind, in.Content, in.TTLDays)
 		if err != nil {
 			return ToolOutput{}, err
 		}
-		action := "created"
-		if !created {
-			action = "updated"
+		if m.Status == MemoryActive {
+			emit(tc, EventMemory, map[string]any{"action": "exists", "memory": m})
+			return ToolOutput{Content: fmt.Sprintf("Already in long-term memory (id %s); nothing to review.", m.ID)}, nil
 		}
-		emit(tc, EventMemory, map[string]any{"action": action, "memory": m})
-		return ToolOutput{Content: fmt.Sprintf("Memory %s (id %s).", action, m.ID)}, nil
+		if !created {
+			return ToolOutput{Content: fmt.Sprintf("This memory is already awaiting review (id %s).", m.ID)}, nil
+		}
+		emit(tc, EventMemory, map[string]any{"action": "proposed", "memory": m})
+		return ToolOutput{Content: fmt.Sprintf("Memory saved for review (id %s); it becomes available after the user approves it.", m.ID)}, nil
 	})
 	reg.MustRegisterBuiltin(Tool{
 		Name:        "memory_search",
@@ -133,8 +136,8 @@ func registerBuiltins(reg *Registry, mem *MemoryManager, rag ai.Retriever, cfg C
 		if err != nil {
 			return ToolOutput{}, err
 		}
-		emit(tc, EventMemory, map[string]any{"action": "updated", "memory": m})
-		return ToolOutput{Content: "Memory updated."}, nil
+		emit(tc, EventMemory, map[string]any{"action": "proposed", "memory": m})
+		return ToolOutput{Content: fmt.Sprintf("Update saved for review (id %s); it replaces the old entry after the user approves it.", m.ID)}, nil
 	})
 	reg.MustRegisterBuiltin(Tool{
 		Name:        "memory_forget",

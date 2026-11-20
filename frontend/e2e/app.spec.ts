@@ -78,6 +78,23 @@ test('journey: register → profile → items CRUD → chat → logout → login
   await expect(page.getByRole('heading', { name: 'Items' })).toBeVisible() // returned to the page it asked for
 })
 
+test('agent memory proposals need approval before they are used', async ({ page }) => {
+  await register(page)
+  await page.goto('/agent')
+  await page.getByLabel('Задача для агента').fill('/tool memory_save {"content":"E2E likes concise answers"}')
+  await page.getByRole('button', { name: 'Отправить' }).click()
+  await expect(page.getByText(/Tool result: Memory saved for review/).last()).toBeVisible()
+
+  await page.getByRole('button', { name: 'Память', exact: true }).click()
+  const panel = page.getByRole('complementary', { name: 'Память агента' })
+  await expect(panel.getByText('E2E likes concise answers')).toBeVisible()
+  await expect(panel.getByText('ждёт подтверждения')).toBeVisible()
+
+  await panel.getByRole('button', { name: 'Подтвердить запись: E2E likes concise answers' }).click()
+  await expect(panel.getByText('ждёт подтверждения')).toHaveCount(0)
+  await expect(panel.getByText('E2E likes concise answers')).toBeVisible()
+})
+
 test('the session survives a page reload (refresh cookie) and storage stays clean', async ({ page }) => {
   await register(page)
   await page.reload()

@@ -42,6 +42,11 @@ WHERE EXISTS (SELECT 1 FROM agent_executions e
               WHERE e.id = sqlc.arg('execution_id') AND e.lease_owner = sqlc.arg('owner'))
 RETURNING *;
 
+-- name: GetAgentToolResult :one
+SELECT * FROM agent_messages
+WHERE execution_id = $1 AND role = 'tool' AND tool_call_id = $2
+LIMIT 1;
+
 -- name: ListAgentMessages :many
 SELECT * FROM agent_messages WHERE conversation_id = $1
 ORDER BY seq DESC LIMIT sqlc.arg('lim');
@@ -90,7 +95,7 @@ SET lease_owner = sqlc.arg('owner'),
 WHERE id = sqlc.arg('id')
   AND status IN ('PENDING', 'RUNNING', 'WAITING_FOR_TOOL')
   AND cancel_requested = false
-  AND (lease_until IS NULL OR lease_until < now() OR lease_owner = sqlc.arg('owner'))
+  AND (lease_until IS NULL OR lease_until < now())
 RETURNING *;
 
 -- name: RenewAgentExecutionLease :one
@@ -202,47 +207,116 @@ WHERE execution_id = $1 AND status = 'pending';
 
 -- ---- long-term memory ----
 
+-- Agent writes are proposals: they stay pending until the user reviews
+-- them, so text that came from a model or a document never reaches a prompt
+-- unreviewed. status/origin of rows written by the user are set by the caller.
 -- name: CreateAgentMemory :one
-INSERT INTO agent_memories (user_id, kind, content, source_execution_id, expires_at)
-VALUES ($1, $2, $3, $4, $5) RETURNING id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at;
+INSERT INTO agent_memories (user_id, kind, content, source_execution_id, expires_at, origin, status, replaces_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING *;
 
 -- name: GetAgentMemory :one
-SELECT id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at
-FROM agent_memories WHERE id = $1;
+SELECT * FROM agent_memories WHERE id = $1;
 
+-- Only active entries count for deduplication: a pending proposal must not
+-- hide or revive a rejected entry.
 -- name: FindAgentMemoryByContent :one
-SELECT id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at
-FROM agent_memories WHERE user_id = $1 AND lower(content) = lower(sqlc.arg('content')::text)
-  AND (expires_at IS NULL OR expires_at > now())
+SELECT * FROM agent_memories WHERE user_id = $1 AND lower(content) = lower(sqlc.arg('content')::text)
+  AND status = 'active' AND (expires_at IS NULL OR expires_at > now())
 LIMIT 1;
 
+-- Repeated proposals of the same text collapse into one review item.
+-- name: FindPendingAgentMemoryByContent :one
+SELECT * FROM agent_memories WHERE user_id = $1 AND lower(content) = lower(sqlc.arg('content')::text)
+  AND status = 'pending' AND (expires_at IS NULL OR expires_at > now())
+LIMIT 1;
+
+-- Repeated updates of the same entry collapse into one proposal, so a
+-- recovered or looping execution cannot flood the review queue.
+-- name: FindPendingAgentMemoryByTarget :one
+SELECT * FROM agent_memories WHERE user_id = $1 AND replaces_id = $2 AND status = 'pending'
+ORDER BY created_at DESC
+LIMIT 1;
+
+-- Rewrites an active entry (used by the approval of an update proposal too).
 -- name: UpdateAgentMemory :one
 UPDATE agent_memories SET kind = $2, content = $3, expires_at = $4, updated_at = now()
 WHERE id = $1
-RETURNING id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at;
+RETURNING *;
 
+-- Rewrites a proposal that is still pending. The status guard keeps a
+-- concurrent approval from turning the agent's next edit into an unreviewed
+-- change of an active entry.
+-- name: UpdatePendingAgentMemory :one
+UPDATE agent_memories SET kind = $2, content = $3, expires_at = $4, updated_at = now()
+WHERE id = $1 AND status = 'pending'
+RETURNING *;
+
+-- name: ApproveAgentMemory :one
+WITH target AS (
+    UPDATE agent_memories AS m
+    SET status = 'active', reviewed_at = now(), updated_at = now()
+    WHERE m.id = $1 AND m.user_id = $2 AND m.status = 'pending'
+    RETURNING m.*
+), removed AS (
+    DELETE FROM agent_memories AS d USING target AS t WHERE d.id = t.replaces_id
+), siblings AS (
+    -- Two proposals for the same entry must not both become active: approving
+    -- one supersedes the other. Data-modifying CTEs run even when unreferenced.
+    UPDATE agent_memories AS s
+    SET status = 'rejected', reviewed_at = now(), updated_at = now()
+    FROM target AS t
+    WHERE t.replaces_id IS NOT NULL AND s.replaces_id = t.replaces_id
+      AND s.id <> t.id AND s.status = 'pending'
+)
+-- The final SELECT reads the snapshot taken before the CTEs ran, so the
+-- repository clears replaces_id on the returned value: the FK nulls it when
+-- the superseded entry is deleted.
+SELECT * FROM target;
+
+-- name: RejectAgentMemory :one
+UPDATE agent_memories SET status = 'rejected', reviewed_at = now(), updated_at = now()
+WHERE id = $1 AND user_id = $2 AND status = 'pending'
+RETURNING *;
+
+-- A rewrite that is still pending must die with the entry it targets:
+-- otherwise approving it after the delete would recreate the forgotten text.
 -- name: DeleteAgentMemory :execrows
-DELETE FROM agent_memories WHERE id = $1;
+DELETE FROM agent_memories WHERE user_id = $1 AND (id = $2 OR replaces_id = $2);
 
+-- Lists every live entry, including pending and rejected ones, so the user
+-- can review what the assistant tried to remember.
 -- name: ListAgentMemories :many
-SELECT id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at
-FROM agent_memories
+SELECT * FROM agent_memories
 WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > now())
   AND (sqlc.arg('q')::text = '' OR content ILIKE '%' || sqlc.arg('q')::text || '%')
 ORDER BY updated_at DESC, id
 LIMIT sqlc.arg('lim') OFFSET sqlc.arg('off');
 
--- name: CountAgentMemories :one
+-- Pagination total for the review list: every row ListAgentMemories returns.
+-- name: CountLiveAgentMemories :one
 SELECT count(*) FROM agent_memories
 WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > now())
   AND (sqlc.arg('q')::text = '' OR content ILIKE '%' || sqlc.arg('q')::text || '%');
 
+-- Counts active entries only: pending proposals do not consume the quota.
+-- name: CountActiveAgentMemories :one
+SELECT count(*) FROM agent_memories
+WHERE user_id = $1 AND status = 'active' AND (expires_at IS NULL OR expires_at > now())
+  AND (sqlc.arg('q')::text = '' OR content ILIKE '%' || sqlc.arg('q')::text || '%');
+
+-- Bounds the review queue so an agent that proposes endlessly cannot grow the
+-- table without limit.
+-- name: CountPendingAgentMemories :one
+SELECT count(*) FROM agent_memories
+WHERE user_id = $1 AND status = 'pending' AND (expires_at IS NULL OR expires_at > now());
+
 -- Relevance search: full-text match over any of the query words, ranked,
 -- then the most recent memories. `tsq` is built from sanitized words.
+-- Only active entries are ever replayed into a prompt.
 -- name: SearchAgentMemories :many
-SELECT id, user_id, kind, content, source_execution_id, expires_at, created_at, updated_at
-FROM agent_memories
-WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > now())
+SELECT * FROM agent_memories
+WHERE user_id = $1 AND status = 'active' AND (expires_at IS NULL OR expires_at > now())
   AND (sqlc.arg('tsq')::text = '' OR search @@ to_tsquery('simple', sqlc.arg('tsq')::text))
 ORDER BY CASE WHEN sqlc.arg('tsq')::text = '' THEN 0
               ELSE ts_rank(search, to_tsquery('simple', sqlc.arg('tsq')::text)) END DESC,

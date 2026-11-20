@@ -46,9 +46,11 @@ type Manager struct {
 	stop context.CancelCauseFunc
 	sem  chan struct{}
 
-	mu     sync.Mutex
-	active map[uuid.UUID]context.CancelCauseFunc
-	wg     sync.WaitGroup
+	mu       sync.Mutex
+	active   map[uuid.UUID]context.CancelCauseFunc
+	inflight map[uuid.UUID]struct{}
+	closing  bool
+	wg       sync.WaitGroup
 }
 
 func newOwner() string {
@@ -65,15 +67,37 @@ func NewManager(repo Repository, rt *Runtime, events *EventBus, ps pubsub.PubSub
 	base, stop := context.WithCancelCause(context.Background())
 	return &Manager{repo: repo, rt: rt, events: events, ps: ps, perms: perms, cfg: cfg, owner: newOwner(),
 		LeaseTTL: 30 * time.Second, RecoverEvery: 15 * time.Second, base: base, stop: stop,
-		sem: make(chan struct{}, maxConcurrent), active: map[uuid.UUID]context.CancelCauseFunc{}}
+		sem: make(chan struct{}, maxConcurrent), active: map[uuid.UUID]context.CancelCauseFunc{},
+		inflight: map[uuid.UUID]struct{}{}}
 }
 
 // Start runs (or resumes) an execution in the background. It is a no-op if
 // another live process already holds the execution.
 func (m *Manager) Start(id uuid.UUID) {
+	m.mu.Lock()
+	// Registering after Wait has started is a WaitGroup misuse, and a new
+	// execution would outlive Shutdown anyway.
+	if m.closing {
+		m.mu.Unlock()
+		return
+	}
+	if _, ok := m.inflight[id]; ok {
+		m.mu.Unlock()
+		return
+	}
+	m.inflight[id] = struct{}{}
+	// Add under the same lock that Shutdown uses to set closing, so Wait
+	// cannot start between the check and the registration.
 	m.wg.Add(1)
+	m.mu.Unlock()
+
 	go func() {
 		defer m.wg.Done()
+		defer func() {
+			m.mu.Lock()
+			delete(m.inflight, id)
+			m.mu.Unlock()
+		}()
 		m.run(id)
 	}()
 }
@@ -214,6 +238,7 @@ func (m *Manager) Run(ctx context.Context, cleanup func(context.Context)) {
 func (m *Manager) Shutdown(timeout time.Duration) {
 	m.stop(errShutdown)
 	m.mu.Lock()
+	m.closing = true
 	for _, cancel := range m.active {
 		cancel(errShutdown)
 	}

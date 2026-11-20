@@ -6,6 +6,7 @@ import type {
   AgentConfig,
   AgentConversationDetail,
   AgentExecution,
+  AgentMemory,
   AgentMessage,
 } from '@/shared/api/types'
 import { renderApp, signIn } from '@/test/render'
@@ -420,6 +421,66 @@ describe('agent page', () => {
     expect(await screen.findByText('Любит краткие ответы')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Удалить запись: Любит краткие ответы' }))
     expect(await screen.findByText('Память пуста')).toBeInTheDocument()
+  })
+
+  it('approves and rejects agent-proposed memories', async () => {
+    signIn(makeUser(['agent:use']))
+    common()
+    const proposed: AgentMemory = {
+      id: 'mem-p',
+      user_id: 'u1',
+      kind: 'preference',
+      content: 'Любит краткие ответы',
+      source_execution_id: null,
+      expires_at: null,
+      origin: 'agent',
+      status: 'pending',
+      reviewed_at: null,
+      created_at: NOW,
+      updated_at: NOW,
+    }
+    const fact: AgentMemory = {
+      ...proposed,
+      id: 'mem-r',
+      kind: 'fact',
+      content: 'Работает над шаблоном',
+    }
+    let items: AgentMemory[] = [proposed, fact]
+    const reviewed: string[] = []
+    server.use(
+      http.get(`${API}/agent/memory`, () =>
+        HttpResponse.json({ items, meta: { page: 1, per_page: 100, total: items.length } }),
+      ),
+      http.post(`${API}/agent/memory/:id/:decision`, ({ params }) => {
+        const approve = params.decision === 'approve'
+        reviewed.push(`${params.id}:${params.decision}`)
+        const target = items.find((m) => m.id === params.id)!
+        const updated: AgentMemory = {
+          ...target,
+          status: approve ? 'active' : 'rejected',
+          reviewed_at: NOW,
+        }
+        items = items.map((m) => (m.id === params.id ? updated : m))
+        return HttpResponse.json(updated)
+      }),
+    )
+    renderApp('/agent')
+    await userEvent.click(await screen.findByRole('button', { name: 'Настройки агента' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Память' }))
+
+    expect(await screen.findAllByText('ждёт подтверждения')).toHaveLength(2)
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Подтвердить запись: Любит краткие ответы' }),
+    )
+    await waitFor(() => expect(screen.getAllByText('ждёт подтверждения')).toHaveLength(1))
+    expect(screen.getByText('Любит краткие ответы')).toBeInTheDocument()
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Отклонить запись: Работает над шаблоном' }),
+    )
+    expect(await screen.findByText('отклонено')).toBeInTheDocument()
+    expect(screen.queryByText('ждёт подтверждения')).not.toBeInTheDocument()
+    expect(reviewed).toEqual(['mem-p:approve', 'mem-r:reject'])
   })
 
   it('is hidden from users without agent:use', async () => {

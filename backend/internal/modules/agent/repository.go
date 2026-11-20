@@ -22,6 +22,10 @@ var (
 	errNotAcquired = errors.New("agent: execution lease not acquired")
 	// errLeaseLost: this process no longer owns the execution.
 	errLeaseLost = errors.New("agent: execution lease lost")
+	// ErrPendingDuplicate: another pending proposal already has this text
+	// (agent_memories_pending_content_idx). Standalone proposals fold into
+	// it, but a rewrite must not silently switch to a different target.
+	ErrPendingDuplicate = errors.New("agent: a pending memory with this content already exists")
 )
 
 // SaveMode tells SaveExecution whether the process keeps its lease.
@@ -44,7 +48,9 @@ type Repository interface {
 
 	InsertMessage(ctx context.Context, m Message) (Message, error)
 	// InsertLeased writes a loop message only while owner holds the lease.
-	InsertLeased(ctx context.Context, m Message, owner string) (Message, error)
+	// A repeated tool result for the same call returns the stored one with
+	// created=false instead of failing.
+	InsertLeased(ctx context.Context, m Message, owner string) (Message, bool, error)
 	// ListMessages returns the latest `limit` messages in chronological order.
 	ListMessages(ctx context.Context, conversationID uuid.UUID, limit int) ([]Message, error)
 	ContextMessages(ctx context.Context, conversationID uuid.UUID, afterSeq int64, executionID uuid.UUID) ([]Message, error)
@@ -76,11 +82,24 @@ type Repository interface {
 
 	CreateMemory(ctx context.Context, m Memory) (Memory, error)
 	GetMemory(ctx context.Context, id uuid.UUID) (Memory, error)
+	// FindPendingMemoryByContent and FindPendingMemoryByTarget collapse
+	// repeated proposals into one review item.
+	FindPendingMemoryByContent(ctx context.Context, userID uuid.UUID, content string) (Memory, bool, error)
+	FindPendingMemoryByTarget(ctx context.Context, userID, targetID uuid.UUID) (Memory, bool, error)
 	FindMemoryByContent(ctx context.Context, userID uuid.UUID, content string) (Memory, bool, error)
 	UpdateMemory(ctx context.Context, m Memory) (Memory, error)
-	DeleteMemory(ctx context.Context, id uuid.UUID) error
+	// UpdatePendingMemory rewrites a proposal only while it is still pending;
+	// found=false means it was reviewed concurrently.
+	UpdatePendingMemory(ctx context.Context, m Memory) (Memory, bool, error)
+	// ApproveMemory activates a pending proposal (and drops the entry it
+	// replaces); RejectMemory marks it rejected. Both report found=false when
+	// the entry is missing, already reviewed or owned by another user.
+	ApproveMemory(ctx context.Context, userID, id uuid.UUID) (Memory, bool, error)
+	RejectMemory(ctx context.Context, userID, id uuid.UUID) (Memory, bool, error)
+	DeleteMemory(ctx context.Context, userID, id uuid.UUID) error
 	ListMemories(ctx context.Context, userID uuid.UUID, q string, pg pagination.Params) ([]Memory, int64, error)
 	CountMemories(ctx context.Context, userID uuid.UUID) (int64, error)
+	CountPendingMemories(ctx context.Context, userID uuid.UUID) (int64, error)
 	SearchMemories(ctx context.Context, userID uuid.UUID, tsquery string, limit int) ([]Memory, error)
 	DeleteExpiredMemories(ctx context.Context) (int64, error)
 }
@@ -219,18 +238,26 @@ func (r *PgRepository) InsertMessage(ctx context.Context, m Message) (Message, e
 	return toMessage(row), nil
 }
 
-func (r *PgRepository) InsertLeased(ctx context.Context, m Message, owner string) (Message, error) {
+func (r *PgRepository) InsertLeased(ctx context.Context, m Message, owner string) (Message, bool, error) {
 	p := messageParams(m)
 	row, err := r.q.InsertAgentMessageLeased(ctx, sqlcgen.InsertAgentMessageLeasedParams{ConversationID: p.ConversationID,
 		ExecutionID: p.ExecutionID, Role: p.Role, Content: p.Content, ToolCalls: p.ToolCalls, ToolCallID: p.ToolCallID,
 		ToolName: p.ToolName, ToolError: p.ToolError, ProviderData: p.ProviderData, Citations: p.Citations, Owner: owner})
+	if db.IsUnique(err) && m.ExecutionID != nil && m.ToolCallID != "" {
+		// The result was already stored (a retry or a very slow previous
+		// write): return the stored row so the loop stays consistent.
+		existing, gerr := r.q.GetAgentToolResult(ctx, sqlcgen.GetAgentToolResultParams{ExecutionID: m.ExecutionID, ToolCallID: m.ToolCallID})
+		if gerr == nil {
+			return toMessage(existing), false, nil
+		}
+	}
 	if db.IsNoRows(err) {
-		return Message{}, errLeaseLost
+		return Message{}, false, errLeaseLost
 	}
 	if err != nil {
-		return Message{}, err
+		return Message{}, false, err
 	}
-	return toMessage(row), nil
+	return toMessage(row), true, nil
 }
 
 func (r *PgRepository) ListMessages(ctx context.Context, conversationID uuid.UUID, limit int) ([]Message, error) {
@@ -501,18 +528,44 @@ func (r *PgRepository) RejectPendingApprovals(ctx context.Context, executionID u
 
 // ---- memory ----
 
-func memoryFrom(id, userID uuid.UUID, kind, content string, src *uuid.UUID, exp *time.Time, created, updated time.Time) Memory {
-	return Memory{ID: id, UserID: userID, Kind: kind, Content: content, SourceExecutionID: src, ExpiresAt: exp,
-		CreatedAt: created, UpdatedAt: updated}
+func memoryFrom(row sqlcgen.AgentMemory) Memory {
+	return Memory{ID: row.ID, UserID: row.UserID, Kind: row.Kind, Content: row.Content, SourceExecutionID: row.SourceExecutionID,
+		ExpiresAt: row.ExpiresAt, Origin: row.Origin, Status: row.Status, ReplacesID: row.ReplacesID,
+		ReviewedAt: row.ReviewedAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
 }
 
 func (r *PgRepository) CreateMemory(ctx context.Context, m Memory) (Memory, error) {
+	if m.Origin == "" {
+		m.Origin = MemoryOriginAgent
+	}
+	if m.Status == "" {
+		m.Status = MemoryPending
+	}
 	row, err := r.q.CreateAgentMemory(ctx, sqlcgen.CreateAgentMemoryParams{UserID: m.UserID, Kind: m.Kind, Content: m.Content,
-		SourceExecutionID: m.SourceExecutionID, ExpiresAt: m.ExpiresAt})
+		SourceExecutionID: m.SourceExecutionID, ExpiresAt: m.ExpiresAt, Origin: m.Origin, Status: m.Status, ReplacesID: m.ReplacesID})
+	if db.IsUnique(err) && m.Status == MemoryPending {
+		// A concurrent proposal of the same text won the race: the review
+		// queue keeps one item, so return the stored one. A rewrite is not
+		// interchangeable with a standalone proposal, though: folding it in
+		// would apply the edit to a different entry on approval.
+		existing, ok, ferr := r.FindPendingMemoryByContent(ctx, m.UserID, m.Content)
+		if ferr != nil {
+			return Memory{}, ferr
+		}
+		if ok {
+			if m.ReplacesID != nil && (existing.ReplacesID == nil || *existing.ReplacesID != *m.ReplacesID) {
+				return Memory{}, ErrPendingDuplicate
+			}
+			return existing, nil
+		}
+		// The colliding row is expired or invisible, so it cannot be returned
+		// (and Cleanup will remove it): report the conflict instead of a 500.
+		return Memory{}, ErrPendingDuplicate
+	}
 	if err != nil {
 		return Memory{}, err
 	}
-	return memoryFrom(row.ID, row.UserID, row.Kind, row.Content, row.SourceExecutionID, row.ExpiresAt, row.CreatedAt, row.UpdatedAt), nil
+	return memoryFrom(row), nil
 }
 
 func (r *PgRepository) GetMemory(ctx context.Context, id uuid.UUID) (Memory, error) {
@@ -520,7 +573,7 @@ func (r *PgRepository) GetMemory(ctx context.Context, id uuid.UUID) (Memory, err
 	if err != nil {
 		return Memory{}, notFound("memory", err)
 	}
-	return memoryFrom(row.ID, row.UserID, row.Kind, row.Content, row.SourceExecutionID, row.ExpiresAt, row.CreatedAt, row.UpdatedAt), nil
+	return memoryFrom(row), nil
 }
 
 func (r *PgRepository) FindMemoryByContent(ctx context.Context, userID uuid.UUID, content string) (Memory, bool, error) {
@@ -531,7 +584,29 @@ func (r *PgRepository) FindMemoryByContent(ctx context.Context, userID uuid.UUID
 	if err != nil {
 		return Memory{}, false, err
 	}
-	return memoryFrom(row.ID, row.UserID, row.Kind, row.Content, row.SourceExecutionID, row.ExpiresAt, row.CreatedAt, row.UpdatedAt), true, nil
+	return memoryFrom(row), true, nil
+}
+
+func (r *PgRepository) FindPendingMemoryByContent(ctx context.Context, userID uuid.UUID, content string) (Memory, bool, error) {
+	row, err := r.q.FindPendingAgentMemoryByContent(ctx, sqlcgen.FindPendingAgentMemoryByContentParams{UserID: userID, Content: content})
+	if db.IsNoRows(err) {
+		return Memory{}, false, nil
+	}
+	if err != nil {
+		return Memory{}, false, err
+	}
+	return memoryFrom(row), true, nil
+}
+
+func (r *PgRepository) FindPendingMemoryByTarget(ctx context.Context, userID, targetID uuid.UUID) (Memory, bool, error) {
+	row, err := r.q.FindPendingAgentMemoryByTarget(ctx, sqlcgen.FindPendingAgentMemoryByTargetParams{UserID: userID, ReplacesID: &targetID})
+	if db.IsNoRows(err) {
+		return Memory{}, false, nil
+	}
+	if err != nil {
+		return Memory{}, false, err
+	}
+	return memoryFrom(row), true, nil
 }
 
 func (r *PgRepository) UpdateMemory(ctx context.Context, m Memory) (Memory, error) {
@@ -539,11 +614,53 @@ func (r *PgRepository) UpdateMemory(ctx context.Context, m Memory) (Memory, erro
 	if err != nil {
 		return Memory{}, notFound("memory", err)
 	}
-	return memoryFrom(row.ID, row.UserID, row.Kind, row.Content, row.SourceExecutionID, row.ExpiresAt, row.CreatedAt, row.UpdatedAt), nil
+	return memoryFrom(row), nil
 }
 
-func (r *PgRepository) DeleteMemory(ctx context.Context, id uuid.UUID) error {
-	n, err := r.q.DeleteAgentMemory(ctx, id)
+func (r *PgRepository) UpdatePendingMemory(ctx context.Context, m Memory) (Memory, bool, error) {
+	row, err := r.q.UpdatePendingAgentMemory(ctx, sqlcgen.UpdatePendingAgentMemoryParams{ID: m.ID, Kind: m.Kind, Content: m.Content, ExpiresAt: m.ExpiresAt})
+	if db.IsNoRows(err) {
+		return Memory{}, false, nil
+	}
+	if db.IsUnique(err) {
+		// The new text is already a pending review item; renaming this one to
+		// match it would merge two different entries behind the user's back.
+		return Memory{}, false, ErrPendingDuplicate
+	}
+	if err != nil {
+		return Memory{}, false, err
+	}
+	return memoryFrom(row), true, nil
+}
+
+func (r *PgRepository) ApproveMemory(ctx context.Context, userID, id uuid.UUID) (Memory, bool, error) {
+	row, err := r.q.ApproveAgentMemory(ctx, sqlcgen.ApproveAgentMemoryParams{ID: id, UserID: userID})
+	if db.IsNoRows(err) {
+		return Memory{}, false, nil
+	}
+	if err != nil {
+		return Memory{}, false, err
+	}
+	return Memory{ID: row.ID, UserID: row.UserID, Kind: row.Kind, Content: row.Content,
+		SourceExecutionID: row.SourceExecutionID, ExpiresAt: row.ExpiresAt, Origin: row.Origin, Status: row.Status,
+		// The CTE returns the value captured before the superseded row was
+		// deleted; the FK has already nulled it in storage.
+		ReplacesID: nil, ReviewedAt: row.ReviewedAt, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}, true, nil
+}
+
+func (r *PgRepository) RejectMemory(ctx context.Context, userID, id uuid.UUID) (Memory, bool, error) {
+	row, err := r.q.RejectAgentMemory(ctx, sqlcgen.RejectAgentMemoryParams{ID: id, UserID: userID})
+	if db.IsNoRows(err) {
+		return Memory{}, false, nil
+	}
+	if err != nil {
+		return Memory{}, false, err
+	}
+	return memoryFrom(row), true, nil
+}
+
+func (r *PgRepository) DeleteMemory(ctx context.Context, userID, id uuid.UUID) error {
+	n, err := r.q.DeleteAgentMemory(ctx, sqlcgen.DeleteAgentMemoryParams{UserID: userID, ID: id})
 	if err != nil {
 		return err
 	}
@@ -558,19 +675,23 @@ func (r *PgRepository) ListMemories(ctx context.Context, userID uuid.UUID, q str
 	if err != nil {
 		return nil, 0, err
 	}
-	total, err := r.q.CountAgentMemories(ctx, sqlcgen.CountAgentMemoriesParams{UserID: userID, Q: q})
+	total, err := r.q.CountLiveAgentMemories(ctx, sqlcgen.CountLiveAgentMemoriesParams{UserID: userID, Q: q})
 	if err != nil {
 		return nil, 0, err
 	}
 	out := make([]Memory, len(rows))
 	for i, m := range rows {
-		out[i] = memoryFrom(m.ID, m.UserID, m.Kind, m.Content, m.SourceExecutionID, m.ExpiresAt, m.CreatedAt, m.UpdatedAt)
+		out[i] = memoryFrom(m)
 	}
 	return out, total, nil
 }
 
+func (r *PgRepository) CountPendingMemories(ctx context.Context, userID uuid.UUID) (int64, error) {
+	return r.q.CountPendingAgentMemories(ctx, userID)
+}
+
 func (r *PgRepository) CountMemories(ctx context.Context, userID uuid.UUID) (int64, error) {
-	return r.q.CountAgentMemories(ctx, sqlcgen.CountAgentMemoriesParams{UserID: userID})
+	return r.q.CountActiveAgentMemories(ctx, sqlcgen.CountActiveAgentMemoriesParams{UserID: userID})
 }
 
 func (r *PgRepository) SearchMemories(ctx context.Context, userID uuid.UUID, tsquery string, limit int) ([]Memory, error) {
@@ -580,7 +701,7 @@ func (r *PgRepository) SearchMemories(ctx context.Context, userID uuid.UUID, tsq
 	}
 	out := make([]Memory, len(rows))
 	for i, m := range rows {
-		out[i] = memoryFrom(m.ID, m.UserID, m.Kind, m.Content, m.SourceExecutionID, m.ExpiresAt, m.CreatedAt, m.UpdatedAt)
+		out[i] = memoryFrom(m)
 	}
 	return out, nil
 }

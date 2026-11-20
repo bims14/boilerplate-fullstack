@@ -25,6 +25,8 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Post("/approvals/{id}/approve", httpx.H(h.decide(true)))
 		r.Post("/approvals/{id}/reject", httpx.H(h.decide(false)))
 		r.Get("/memory", httpx.H(h.listMemory))
+		r.Post("/memory/{id}/approve", httpx.H(h.approveMemory))
+		r.Post("/memory/{id}/reject", httpx.H(h.rejectMemory))
 		r.Delete("/memory/{id}", httpx.H(h.deleteMemory))
 	})
 }

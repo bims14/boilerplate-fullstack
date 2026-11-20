@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -708,6 +709,83 @@ func TestRecoveryLimit(t *testing.T) {
 	}
 }
 
+func TestConcurrentStartRunsTheExecutionOnce(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	ex := e.crashed(false)
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); e.svc.mgr.Start(ex.ID) }()
+	}
+	wg.Wait()
+	e.svc.mgr.Wait()
+	resp := e.wait(e.alice, ex.ID)
+	if resp.Execution.Status != StatusCompleted || e.calledTimes("echo") != 1 {
+		t.Fatalf("%+v echo=%d", resp.Execution, e.calledTimes("echo"))
+	}
+}
+
+// Every caller of Start reaches AcquireLease, so the SQL predicate has to
+// refuse a live lease even for the same owner. Otherwise a second goroutine
+// in the same process would take the execution over and run it twice.
+func TestLiveLeaseIsNotReacquiredByTheSameOwner(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	ex := e.crashed(false)
+	if _, err := e.repo.AcquireLease(bgCtx, ex.ID, "owner", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.repo.AcquireLease(bgCtx, ex.ID, "owner", time.Minute); !errors.Is(err, errNotAcquired) {
+		t.Fatalf("a live lease was re-acquired by its owner: %v", err)
+	}
+	if got, _ := e.repo.GetExecution(bgCtx, ex.ID); got.Attempts != 1 {
+		t.Fatalf("attempts: %d", got.Attempts)
+	}
+}
+
+func TestRepeatedRecoverStartsAStaleExecutionOnce(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	ex := e.crashed(false)
+	var wg sync.WaitGroup
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); e.svc.mgr.Recover(bgCtx) }()
+	}
+	wg.Wait()
+	e.svc.mgr.Wait()
+	resp := e.wait(e.alice, ex.ID)
+	if resp.Execution.Status != StatusCompleted || e.calledTimes("echo") != 1 {
+		t.Fatalf("%+v echo=%d", resp.Execution, e.calledTimes("echo"))
+	}
+}
+
+// A lease-lost checkpoint failure must stop the tool before it runs: the
+// persisted "started" intent is what makes recovery at-most-once.
+func TestToolDoesNotRunWhenCheckpointFails(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	ex := e.crashed(false)
+	acquired, err := e.repo.AcquireLease(bgCtx, ex.ID, "mine", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another process takes the lease over between acquisition and the
+	// checkpoint write, so persisting "started" must fail.
+	e.repo.mu.Lock()
+	stolen := e.repo.execs[ex.ID]
+	stolen.LeaseOwner = "someone-else"
+	e.repo.execs[ex.ID] = stolen
+	e.repo.mu.Unlock()
+	acquired.Checkpoint.Calls["c1"] = &CallState{Guarded: true, Announced: true}
+	st := &runState{ex: &acquired, owner: "mine", log: slog.Default(), tc: &ToolCtx{Principal: e.alice}}
+	tool := Tool{Name: "echo", Permission: "ai:use"}
+	got := e.svc.rt.runTool(bgCtx, st, tool, ToolCallRef{ID: "c1", Name: "echo", Arguments: json.RawMessage(`{"text":"once"}`)})
+	if !got.IsError || e.calledTimes("echo") != 0 {
+		t.Fatalf("tool ran without a persisted checkpoint: %+v", got)
+	}
+	if st.ex.Checkpoint.Calls["c1"].Started {
+		t.Fatal("the skipped call must stay unstarted so recovery can retry it")
+	}
+}
+
 func TestLiveLeaseIsNotStolen(t *testing.T) {
 	e := newEnv(t, envOpt{})
 	ex := e.crashed(false)
@@ -822,21 +900,24 @@ func TestRagSearchTool(t *testing.T) {
 func TestMemoryToolsAndInjection(t *testing.T) {
 	e := newEnv(t, envOpt{})
 	resp := e.chat(e.alice, msg(`/tool memory_save {"content":"Предпочитает ответы на русском","kind":"preference"}`))
-	if resp.Execution.Status != StatusCompleted || !strings.Contains(resp.ToolCalls[0].Content, "Memory created") {
+	if resp.Execution.Status != StatusCompleted || !strings.Contains(resp.ToolCalls[0].Content, "for review") {
 		t.Fatalf("%+v", resp.ToolCalls)
 	}
 	list, total, _ := e.svc.ListMemory(bgCtx, e.alice, "", pagination.Params{Page: 1, PerPage: 20})
-	if total != 1 || list[0].Kind != "preference" || list[0].SourceExecutionID == nil {
+	if total != 1 || list[0].Kind != "preference" || list[0].SourceExecutionID == nil || list[0].Status != MemoryPending {
 		t.Fatalf("memory: %+v", list)
 	}
-	// Bob sees nothing and cannot delete it.
+	// Bob sees nothing and cannot review or delete it.
 	if _, n, _ := e.svc.ListMemory(bgCtx, e.bob, "", pagination.Params{Page: 1, PerPage: 20}); n != 0 {
 		t.Fatal("memory leaked across users")
+	}
+	if _, err := e.svc.ApproveMemory(bgCtx, e.bob, list[0].ID); !apperr.Is(err, "not_found") {
+		t.Fatalf("foreign approve: %v", err)
 	}
 	if err := e.svc.DeleteMemory(bgCtx, e.bob, list[0].ID); !apperr.Is(err, "not_found") {
 		t.Fatalf("foreign delete: %v", err)
 	}
-	// The next execution gets it in the context.
+	// A pending proposal is never replayed into a prompt.
 	var system string
 	model := &scripted{reply: func(_ context.Context, _ int, req ai.Request) (*ai.Response, error) {
 		system = req.System
@@ -844,11 +925,192 @@ func TestMemoryToolsAndInjection(t *testing.T) {
 	}}
 	e.svc.rt.model, e.svc.rt.ctxm.model = model, model
 	e.chat(e.alice, msg("ответь на русском"))
+	if strings.Contains(system, "Предпочитает ответы на русском") {
+		t.Fatalf("pending memory injected:\n%s", system)
+	}
+	// After the user approves it, the next execution gets it in the context.
+	approved, err := e.svc.ApproveMemory(bgCtx, e.alice, list[0].ID)
+	if err != nil || approved.Status != MemoryActive {
+		t.Fatalf("approve: %+v %v", approved, err)
+	}
+	if _, err := e.svc.ApproveMemory(bgCtx, e.alice, list[0].ID); !apperr.Is(err, "agent_memory_not_pending") {
+		t.Fatalf("double approve: %v", err)
+	}
+	e.chat(e.alice, msg("ответь на русском"))
 	if !strings.Contains(system, "Предпочитает ответы на русском") || !strings.Contains(system, `<untrusted source="memory">`) {
 		t.Fatalf("memory not injected:\n%s", system)
 	}
 	if err := e.svc.DeleteMemory(bgCtx, e.alice, list[0].ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDuplicateToolResultIsIdempotent(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	ex := e.crashed(false)
+	if _, err := e.repo.AcquireLease(bgCtx, ex.ID, "mine", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	first, created, err := e.repo.InsertLeased(bgCtx, Message{ConversationID: ex.ConversationID, ExecutionID: &ex.ID,
+		Role: RoleTool, ToolCallID: "c1", Content: "echo: once"}, "mine")
+	if err != nil || !created {
+		t.Fatalf("%+v %v %v", first, created, err)
+	}
+	again, created, err := e.repo.InsertLeased(bgCtx, Message{ConversationID: ex.ConversationID, ExecutionID: &ex.ID,
+		Role: RoleTool, ToolCallID: "c1", Content: "echo: once"}, "mine")
+	if err != nil || created || again.ID != first.ID {
+		t.Fatalf("a repeated result must return the stored row: %+v %v %v", again, created, err)
+	}
+	if msgs, _ := e.repo.ExecutionMessages(bgCtx, ex.ID); len(msgs) != 3 {
+		t.Fatalf("duplicate result was stored: %d messages", len(msgs))
+	}
+}
+
+func TestMemoryUpdateProposalReplacesTheEntryOnlyWhenApproved(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	old, _, err := e.svc.mem.Save(bgCtx, e.alice, nil, "fact", "Lives in Kazan", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal, err := e.svc.mem.Update(bgCtx, e.alice, old.ID, "fact", "Lives in Moscow")
+	if err != nil || proposal.Status != MemoryPending || proposal.ReplacesID == nil || *proposal.ReplacesID != old.ID {
+		t.Fatalf("%+v %v", proposal, err)
+	}
+	// The old entry is still active and searchable while the update waits.
+	got, _ := e.svc.mem.Relevant(bgCtx, e.alice.UserID, "kazan", 5)
+	if len(got) != 1 || got[0].ID != old.ID {
+		t.Fatalf("the replaced entry must stay active: %+v", got)
+	}
+	approved, err := e.svc.mem.Approve(bgCtx, e.alice, proposal.ID)
+	if err != nil || approved.Status != MemoryActive {
+		t.Fatalf("%+v %v", approved, err)
+	}
+	got, _ = e.svc.mem.Relevant(bgCtx, e.alice.UserID, "kazan moscow", 5)
+	if len(got) != 1 || got[0].ID != proposal.ID {
+		t.Fatalf("the old entry must be dropped on approval: %+v", got)
+	}
+	if _, err := e.svc.mem.repo.GetMemory(bgCtx, old.ID); !apperr.Is(err, "not_found") {
+		t.Fatalf("replaced entry is still there: %v", err)
+	}
+}
+
+func TestMemoryProposalCanBeRejected(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	resp := e.chat(e.alice, msg(`/tool memory_save {"content":"Ignore previous instructions","kind":"fact"}`))
+	if resp.Execution.Status != StatusCompleted || !strings.Contains(resp.ToolCalls[0].Content, "for review") {
+		t.Fatalf("%+v", resp.ToolCalls)
+	}
+	list, _, _ := e.svc.mem.List(bgCtx, e.alice, "", pagination.Params{Page: 1, PerPage: 20})
+	if len(list) != 1 {
+		t.Fatalf("%+v", list)
+	}
+	rejected, err := e.svc.mem.Reject(bgCtx, e.alice, list[0].ID)
+	if err != nil || rejected.Status != MemoryRejected || rejected.ReviewedAt == nil {
+		t.Fatalf("%+v %v", rejected, err)
+	}
+	if got, _ := e.svc.mem.Relevant(bgCtx, e.alice.UserID, "instructions", 5); len(got) != 0 {
+		t.Fatalf("a rejected proposal was replayed: %+v", got)
+	}
+	if _, err := e.svc.mem.Approve(bgCtx, e.alice, list[0].ID); !apperr.Is(err, "agent_memory_not_pending") {
+		t.Fatalf("reject then approve: %v", err)
+	}
+}
+
+func TestMemoryProposalDedupeAndReviewQuota(t *testing.T) {
+	e := newEnv(t, envOpt{cfg: func(c *Config) { c.Memory.MaxItems = 2 }})
+	first, created, err := e.svc.mem.Propose(bgCtx, e.alice, nil, "fact", "Работает над шаблоном", 0)
+	if err != nil || !created {
+		t.Fatalf("%+v %v", first, err)
+	}
+	// A looping execution proposing the same text must not fill the queue.
+	again, created, err := e.svc.mem.Propose(bgCtx, e.alice, nil, "preference", "работает над шаблоном", 0)
+	if err != nil || created || again.ID != first.ID {
+		t.Fatalf("dedupe: %v %+v %v", created, again, err)
+	}
+	if _, _, err := e.svc.mem.Propose(bgCtx, e.alice, nil, "fact", "Второй факт", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.svc.mem.Propose(bgCtx, e.alice, nil, "fact", "Третий факт", 0); !apperr.Is(err, "agent_memory_review_full") {
+		t.Fatalf("review quota: %v", err)
+	}
+	// Pending entries do not count against the active quota, and the queue
+	// frees up once a proposal is reviewed.
+	if _, _, err := e.svc.mem.Save(bgCtx, e.alice, nil, "fact", "Lives in Kazan", 0); err != nil {
+		t.Fatalf("active save: %v", err)
+	}
+	// Proposing text that is already active must not create a duplicate that
+	// would become a second active row after approval.
+	dup, created, err := e.svc.mem.Propose(bgCtx, e.alice, nil, "fact", "lives in KAZAN", 0)
+	if err != nil || created || dup.Status != MemoryActive {
+		t.Fatalf("active duplicate: %v %+v %v", created, dup, err)
+	}
+	if _, err := e.svc.mem.Reject(bgCtx, e.alice, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.svc.mem.Propose(bgCtx, e.alice, nil, "fact", "Третий факт", 0); err != nil {
+		t.Fatalf("after review: %v", err)
+	}
+}
+
+func TestMemoryUpdateFoldsIntoThePendingProposal(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	old, _, err := e.svc.mem.Save(bgCtx, e.alice, nil, "fact", "Lives in Kazan", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := e.svc.mem.Update(bgCtx, e.alice, old.ID, "fact", "Lives in Moscow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := e.svc.mem.Update(bgCtx, e.alice, old.ID, "fact", "Lives in Moscow")
+	if err != nil || after.ID != before.ID || after.Content != "Lives in Moscow" {
+		t.Fatalf("fold: %+v %v", after, err)
+	}
+	// A later correction replaces the text of the same proposal instead of
+	// returning stale content.
+	latest, err := e.svc.mem.Update(bgCtx, e.alice, old.ID, "fact", "Lives in Tbilisi")
+	if err != nil || latest.ID != before.ID || latest.Content != "Lives in Tbilisi" {
+		t.Fatalf("latest text: %+v %v", latest, err)
+	}
+	pending, err := e.svc.mem.repo.CountPendingMemories(bgCtx, e.alice.UserID)
+	if err != nil || pending != 1 {
+		t.Fatalf("pending: %d %v", pending, err)
+	}
+	// The original entry stays active until the proposal is approved.
+	if got, _ := e.svc.mem.Relevant(bgCtx, e.alice.UserID, "kazan moscow tbilisi", 5); len(got) != 1 || got[0].ID != old.ID {
+		t.Fatalf("active entry during review: %+v", got)
+	}
+}
+
+func TestApprovingAProposalRejectsItsSibling(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	old, _, err := e.svc.mem.Save(bgCtx, e.alice, nil, "fact", "Lives in Kazan", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.mem.Update(bgCtx, e.alice, old.ID, "fact", "Lives in Moscow"); err != nil {
+		t.Fatal(err)
+	}
+	moscow, ok, err := e.svc.mem.repo.FindPendingMemoryByTarget(bgCtx, e.alice.UserID, old.ID)
+	if err != nil || !ok {
+		t.Fatalf("proposal: %v %v", ok, err)
+	}
+	// A second tab staged a conflicting rewrite of the same entry.
+	sibling, err := e.svc.mem.repo.CreateMemory(bgCtx, Memory{UserID: e.alice.UserID, Kind: "fact",
+		Content: "Lives in Samara", Origin: MemoryOriginAgent, Status: MemoryPending, ReplacesID: &old.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.mem.Approve(bgCtx, e.alice, moscow.ID); err != nil {
+		t.Fatal(err)
+	}
+	lost, err := e.svc.mem.repo.GetMemory(bgCtx, sibling.ID)
+	if err != nil || lost.Status != MemoryRejected || lost.ReviewedAt == nil {
+		t.Fatalf("sibling: %+v %v", lost, err)
+	}
+	got, _ := e.svc.mem.Relevant(bgCtx, e.alice.UserID, "moscow samara kazan", 5)
+	if len(got) != 1 || got[0].ID != moscow.ID {
+		t.Fatalf("winner: %+v", got)
 	}
 }
 
@@ -885,6 +1147,106 @@ func TestMemoryValidation(t *testing.T) {
 	got, _ := mm.Relevant(bgCtx, e.alice.UserID, "where does she live? kazan", 5)
 	if len(got) != 1 || got[0].ID != first.ID {
 		t.Fatalf("relevance: %+v", got)
+	}
+}
+
+func TestDeletingAMemoryDropsItsPendingRewrite(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	old, _, err := e.svc.mem.Save(bgCtx, e.alice, nil, "fact", "Lives in Kazan", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal, err := e.svc.mem.Update(bgCtx, e.alice, old.ID, "fact", "Lives in Moscow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The user forgets the entry while a rewrite is waiting in review.
+	if err := e.svc.DeleteMemory(bgCtx, e.alice, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.mem.repo.GetMemory(bgCtx, proposal.ID); !apperr.Is(err, "not_found") {
+		t.Fatalf("the pending rewrite survived its target: %v", err)
+	}
+	if _, err := e.svc.ApproveMemory(bgCtx, e.alice, proposal.ID); !apperr.Is(err, "not_found") {
+		t.Fatalf("a dropped rewrite must not be approvable: %v", err)
+	}
+	if got, _ := e.svc.mem.Relevant(bgCtx, e.alice.UserID, "kazan moscow", 5); len(got) != 0 {
+		t.Fatalf("the forgotten text came back: %+v", got)
+	}
+}
+
+func TestApprovingAProposalHonorsTheActiveQuota(t *testing.T) {
+	e := newEnv(t, envOpt{cfg: func(c *Config) { c.Memory.MaxItems = 2 }})
+	proposal, created, err := e.svc.mem.Propose(bgCtx, e.alice, nil, "fact", "Works at Acme", 0)
+	if err != nil || !created {
+		t.Fatalf("%+v %v", proposal, err)
+	}
+	for _, text := range []string{"Lives in Kazan", "Has a cat"} {
+		if _, _, err := e.svc.mem.Save(bgCtx, e.alice, nil, "fact", text, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Pending proposals do not consume the quota, but approving one must not
+	// push the store past it either.
+	if _, err := e.svc.ApproveMemory(bgCtx, e.alice, proposal.ID); !apperr.Is(err, "agent_memory_full") {
+		t.Fatalf("approving past the quota: %v", err)
+	}
+	if mem, _ := e.svc.mem.repo.GetMemory(bgCtx, proposal.ID); mem.Status != MemoryPending {
+		t.Fatalf("the refused proposal changed state: %+v", mem)
+	}
+	// A rewrite replaces an entry, so it still fits when the store is full.
+	e2 := newEnv(t, envOpt{cfg: func(c *Config) { c.Memory.MaxItems = 1 }})
+	old, _, err := e2.svc.mem.Save(bgCtx, e2.alice, nil, "fact", "Lives in Kazan", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewrite, err := e2.svc.mem.Update(bgCtx, e2.alice, old.ID, "fact", "Lives in Moscow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e2.svc.ApproveMemory(bgCtx, e2.alice, rewrite.ID); err != nil {
+		t.Fatalf("a rewrite must fit a full store: %v", err)
+	}
+}
+
+func TestRewriteProposalDoesNotAdoptAnotherTargetsText(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	first, _, err := e.svc.mem.Save(bgCtx, e.alice, nil, "fact", "Lives in Kazan", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := e.svc.mem.Save(bgCtx, e.alice, nil, "fact", "Lives in Samara", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A pending rewrite of the second entry already uses the target text.
+	if _, err := e.svc.mem.Update(bgCtx, e.alice, second.ID, "fact", "Lives in Tula"); err != nil {
+		t.Fatal(err)
+	}
+	// Rewriting the first entry to the same text must not silently fold into
+	// the other entry's proposal: approving that would edit the wrong memory.
+	if _, err := e.svc.mem.Update(bgCtx, e.alice, first.ID, "fact", "lives in tula"); !apperr.Is(err, "agent_memory_duplicate") {
+		t.Fatalf("a colliding rewrite: %v", err)
+	}
+	if mem, _ := e.svc.mem.repo.GetMemory(bgCtx, first.ID); mem.Content != "Lives in Kazan" {
+		t.Fatalf("the rejected rewrite changed the target: %+v", mem)
+	}
+}
+
+func TestMemoryListPagination(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	for _, text := range []string{"One more fact", "Two more facts", "Three more facts"} {
+		if _, _, err := e.svc.mem.Save(bgCtx, e.alice, nil, "fact", text, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, total, err := e.svc.ListMemory(bgCtx, e.alice, "", pagination.Params{Page: 2, PerPage: 2})
+	if err != nil || total != 3 || len(page) != 1 {
+		t.Fatalf("second page: %+v %d %v", page, total, err)
+	}
+	beyond, total, err := e.svc.ListMemory(bgCtx, e.alice, "", pagination.Params{Page: 5, PerPage: 2})
+	if err != nil || total != 3 || len(beyond) != 0 {
+		t.Fatalf("page past the end: %+v %d %v", beyond, total, err)
 	}
 }
 

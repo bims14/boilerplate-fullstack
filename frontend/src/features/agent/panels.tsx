@@ -1,4 +1,4 @@
-import { Brain, Trash2 } from 'lucide-react'
+import { Brain, Check, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { errorMessage } from '@/shared/api/client'
@@ -6,7 +6,7 @@ import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { EmptyState, ErrorState, LoadingState } from '@/shared/ui/states'
-import { useAgentConfig, useDeleteMemory, useMemory } from './api'
+import { useAgentConfig, useDeleteMemory, useMemory, useReviewMemory } from './api'
 
 const sourceLabels: Record<string, string> = { builtin: 'встроенный', local: 'приложение', mcp: 'MCP' }
 const kindLabels: Record<string, string> = { fact: 'факт', preference: 'предпочтение', context: 'контекст' }
@@ -81,12 +81,14 @@ export function ConfigPanel() {
 export function MemoryPanel() {
   const [q, setQ] = useState('')
   const memory = useMemory(q.trim())
+  const review = useReviewMemory()
   const remove = useDeleteMemory()
   return (
     <div className="grid gap-3 text-sm" data-testid="agent-memory">
       <p className="text-xs text-muted-foreground">
-        Долговременная память: агент сохраняет сюда только то, что стоит помнить между разговорами. Вы можете
-        удалить любую запись.
+        Долговременная память: агент сохраняет сюда только то, что стоит помнить между разговорами. Записи,
+        предложенные агентом, попадают в подсказки только после вашего подтверждения. Вы можете удалить любую
+        запись.
       </p>
       <Input
         aria-label="Поиск по памяти"
@@ -111,7 +113,51 @@ export function MemoryPanel() {
                   {kindLabels[m.kind] ?? m.kind} · {new Date(m.updated_at).toLocaleDateString('ru-RU')}
                   {m.expires_at && ` · до ${new Date(m.expires_at).toLocaleDateString('ru-RU')}`}
                 </p>
+                {m.status === 'pending' && (
+                  <Badge variant="warning" className="mt-1">
+                    ждёт подтверждения
+                  </Badge>
+                )}
+                {m.status === 'rejected' && (
+                  <Badge variant="outline" className="mt-1">
+                    отклонено
+                  </Badge>
+                )}
               </div>
+              {m.status === 'pending' && (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    aria-label={`Подтвердить запись: ${m.content}`}
+                    disabled={review.isPending}
+                    onClick={() =>
+                      review.mutate(
+                        { id: m.id, approve: true },
+                        { onError: (e) => toast.error(errorMessage(e)) },
+                      )
+                    }
+                  >
+                    <Check className="size-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    aria-label={`Отклонить запись: ${m.content}`}
+                    disabled={review.isPending}
+                    onClick={() =>
+                      review.mutate(
+                        { id: m.id, approve: false },
+                        { onError: (e) => toast.error(errorMessage(e)) },
+                      )
+                    }
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                </>
+              )}
               <Button
                 variant="ghost"
                 size="icon"
