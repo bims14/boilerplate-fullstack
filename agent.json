@@ -28,6 +28,6 @@
   "tools": {
     "allow": ["*"],
     "deny": [],
-    "require_approval": ["memory_forget", "*delete*", "*remove*", "*write*", "*send*"]
+    "require_approval": ["memory_forget", "export_to_pdf", "*delete*", "*remove*", "*write*", "*send*"]
   }
 }

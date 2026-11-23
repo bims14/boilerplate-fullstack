@@ -8,6 +8,7 @@ import (
 
 	"boilerplate/internal/modules/agent"
 	"boilerplate/internal/modules/ai"
+	"boilerplate/internal/modules/appeals"
 	"boilerplate/internal/modules/audit"
 	"boilerplate/internal/modules/auth"
 	"boilerplate/internal/modules/files"
@@ -34,6 +35,7 @@ type handlers struct {
 	mcp         *mcp.Handler
 	rag         *rag.Handler
 	agent       *agent.Handler
+	appeals     *appeals.Handler
 }
 
 func (a *App) buildHandlers() {
@@ -47,6 +49,7 @@ func (a *App) buildHandlers() {
 		files:       files.NewHandler(a.Files),
 		jobs:        jobs.NewHandler(a.Jobs, a.SSE),
 		agent:       agent.NewHandler(a.Agent, a.SSE),
+		appeals:     appeals.NewHandler(a.Appeals),
 	}
 	a.buildAIHandlers()
 }
@@ -99,6 +102,8 @@ func (a *App) Router() http.Handler {
 				h.permissions.Routes(r)
 				h.audit.Routes(r)
 				h.items.Routes(r)
+				h.appeals.Routes(r)
+				a.appealTracesRoutes(r)
 				h.files.Routes(r, uploadLimit)
 				h.jobs.Routes(r)
 				a.aiRoutes(r, uploadLimit)

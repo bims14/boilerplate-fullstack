@@ -15,6 +15,7 @@ import (
 	"boilerplate/internal/modules/health"
 	"boilerplate/internal/modules/items"
 	mw "boilerplate/internal/platform/middleware"
+	"boilerplate/internal/platform/observability"
 	"boilerplate/internal/shared/pagination"
 	"boilerplate/internal/shared/perm"
 	"boilerplate/internal/shared/reqctx"
@@ -31,6 +32,11 @@ func (a *App) wireAI(ctx context.Context, storage files.Storage) error {
 	if err != nil {
 		return err
 	}
+	// LLM observability: record appeal-pipeline calls locally and (optionally)
+	// export to Langfuse. The decorator is transparent to the AI service.
+	a.Tracer = observability.NewRecorder(a.Pool, cfg.Langfuse)
+	chat = observability.WrapProvider(chat, a.Tracer, cfg.AI.PriceInPerMTok, cfg.AI.PriceOutPerMTok)
+	embed = observability.WrapProvider(embed, a.Tracer, cfg.AI.PriceInPerMTok, cfg.AI.PriceOutPerMTok)
 	a.AI = ai.NewService(chat, embed, a.Tools, ai.NewUsageRepository(a.Pool), a.Cache, a.Metrics, ai.Options{
 		Timeout: cfg.AI.Timeout, MaxConcurrent: cfg.AI.MaxConcurrent, MaxRetries: cfg.AI.MaxRetries,
 		MaxToolIters: cfg.AI.MaxToolIters, MaxTokens: cfg.AI.MaxTokens, DailyTokenLimit: cfg.AI.DailyTokenLimit,

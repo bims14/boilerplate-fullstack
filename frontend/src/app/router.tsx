@@ -12,6 +12,8 @@ const AppLayout = lazy(() => import('@/layouts/app-layout'))
 const Dashboard = lazy(() => import('@/features/dashboard/dashboard-page'))
 const Profile = lazy(() => import('@/features/profile/profile-page'))
 const Items = lazy(() => import('@/features/items/items-page'))
+const Appeals = lazy(() => import('@/features/appeals/appeals-page'))
+const AppealCard = lazy(() => import('@/features/appeals/appeal-card'))
 const Chat = lazy(() => import('@/features/chat/chat-page'))
 const Agent = lazy(() => import('@/features/agent/agent-page'))
 const Documents = lazy(() => import('@/features/documents/documents-page'))
@@ -54,6 +56,10 @@ export function AppRoutes() {
             <Route path="/jobs" element={<Jobs />} />
             <Route element={<RequirePermission permission="items:read" />}>
               <Route path="/items" element={<Items />} />
+            </Route>
+            <Route element={<RequirePermission permission="appeals:read" />}>
+              <Route path="/appeals" element={<Appeals />} />
+              <Route path="/appeals/:id" element={<AppealCard />} />
             </Route>
             <Route element={<RequirePermission permission="ai:use" />}>
               <Route path="/chat" element={<Chat />} />

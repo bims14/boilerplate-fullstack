@@ -1,6 +1,7 @@
 import {
   Bot,
   FileText,
+  Inbox,
   LayoutDashboard,
   ListChecks,
   LogOut,
@@ -34,6 +35,7 @@ type NavItem = { to: string; label: string; icon: LucideIcon; permission?: strin
 const mainNav: NavItem[] = [
   { to: '/dashboard', label: 'Обзор', icon: LayoutDashboard },
   { to: '/items', label: 'Items', icon: SquareCheckBig, permission: 'items:read' },
+  { to: '/appeals', label: 'Обращения', icon: Inbox, permission: 'appeals:read' },
   { to: '/agent', label: 'Агент', icon: Sparkles, permission: 'agent:use' },
   { to: '/chat', label: 'Чат', icon: Bot, permission: 'ai:use' },
   { to: '/documents', label: 'Документы', icon: FileText, permission: 'rag:read' },

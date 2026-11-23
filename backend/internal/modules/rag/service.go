@@ -60,6 +60,18 @@ type Service struct {
 	locker   lock.Locker
 	audit    audit.Recorder
 	opt      Options
+	// invalidateShared is called when a shared-corpus document changes, so
+	// downstream caches (e.g. the appeal semantic cache) can be flushed.
+	invalidateShared func(context.Context, string)
+}
+
+// SetSharedInvalidator registers a callback fired on shared-corpus changes.
+func (s *Service) SetSharedInvalidator(f func(context.Context, string)) { s.invalidateShared = f }
+
+func (s *Service) corpusChanged(ctx context.Context, collection string) {
+	if SharedCollections[collection] && s.invalidateShared != nil {
+		s.invalidateShared(ctx, collection)
+	}
 }
 
 func NewService(repo Repository, fs FileStore, jq JobQueue, chunker Chunker, embedder Embedder, store VectorStore,
@@ -94,6 +106,12 @@ func (s *Service) Upload(ctx context.Context, p *reqctx.Principal, name string, 
 	}
 	if !collectionRe.MatchString(collection) {
 		return Document{}, apperr.Validation(map[string]string{"collection": "letters, digits, '-' and '_' only"})
+	}
+	// The shared MFC corpus is public reference data readable across owners;
+	// only administrators may write to it, so a user cannot publish private
+	// documents into it (or poison another user's pipeline).
+	if SharedCollections[collection] && !p.Can(PermManageAny) {
+		return Document{}, apperr.MissingPermission(PermManageAny)
 	}
 	f, err := s.files.Upload(ctx, p, name, r, Extensions...)
 	if err != nil {
@@ -195,6 +213,7 @@ func (s *Service) process(ctx context.Context, id uuid.UUID, run *jobs.Run) (int
 	if _, err := s.repo.SetStatus(ctx, id, StatusReady, "", len(chunks)); err != nil {
 		return 0, err
 	}
+	s.corpusChanged(ctx, doc.Collection)
 	return len(chunks), nil
 }
 
@@ -229,6 +248,7 @@ func (s *Service) Delete(ctx context.Context, p *reqctx.Principal, id uuid.UUID)
 	if err := s.repo.Delete(ctx, id); err != nil { // chunks go with it (ON DELETE CASCADE)
 		return err
 	}
+	s.corpusChanged(ctx, doc.Collection)
 	if doc.FileID != nil {
 		if f, rc, err := s.files.OpenInternal(ctx, *doc.FileID); err == nil {
 			_ = rc.Close()
@@ -261,6 +281,51 @@ func (s *Service) Retrieve(ctx context.Context, p *reqctx.Principal, query, coll
 		return nil, errors.New("embedding provider returned no vector")
 	}
 	hits, err := s.store.Search(ctx, Query{OwnerID: p.UserID, Collection: collection, Embedding: vectors[0], TopK: topK})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ai.Citation, 0, len(hits))
+	for _, h := range hits {
+		if h.Score < s.opt.MinScore {
+			continue
+		}
+		out = append(out, ai.Citation{DocumentID: h.DocumentID, DocumentName: h.DocumentName, ChunkID: h.ChunkID,
+			ChunkIndex: h.Index, Snippet: snippet(h.Content), Score: h.Score, Content: h.Content})
+	}
+	return out, nil
+}
+
+// SharedCollections are the reserved MFC corpus collections searchable across
+// all owners. Anything else stays private to its owner.
+var SharedCollections = map[string]bool{"laws": true, "templates": true, "faq": true}
+
+type sharedSearcher interface {
+	SearchShared(ctx context.Context, q Query) ([]Hit, error)
+}
+
+// RetrieveShared searches the shared regional corpus (laws/templates/faq).
+// It does not require rag:read on the caller because the corpus is public
+// reference data, not user documents; the pipeline runs it on behalf of the
+// appeal owner.
+func (s *Service) RetrieveShared(ctx context.Context, query, collection string, topK int) ([]ai.Citation, error) {
+	if !SharedCollections[collection] {
+		return nil, apperr.Validation(map[string]string{"collection": "must be one of: laws, templates, faq"})
+	}
+	ss, ok := s.store.(sharedSearcher)
+	if !ok {
+		return nil, apperr.Unavailable("rag_shared_unavailable", "the vector store does not support shared search")
+	}
+	if topK <= 0 {
+		topK = s.opt.TopK
+	}
+	vectors, err := s.embedder.Embed(ctx, []string{query})
+	if err != nil {
+		return nil, err
+	}
+	if len(vectors) != 1 {
+		return nil, errors.New("embedding provider returned no vector")
+	}
+	hits, err := ss.SearchShared(ctx, Query{Collection: collection, Embedding: vectors[0], TopK: topK})
 	if err != nil {
 		return nil, err
 	}

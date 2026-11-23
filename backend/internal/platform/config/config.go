@@ -42,6 +42,7 @@ type Config struct {
 
 	AI            AIConfig
 	RAG           RAGConfig
+	Langfuse      LangfuseConfig
 	MCPConfigPath string
 	// AgentConfigPath points at agent.json (prompt, tools policy, limits);
 	// empty means built-in defaults.
@@ -86,6 +87,16 @@ type RAGConfig struct {
 	ChunkOverlap int
 	TopK         int
 }
+
+// LangfuseConfig enables LLM observability export. Empty keys disable export
+// (the local trace store still records every call).
+type LangfuseConfig struct {
+	Host      string
+	PublicKey string
+	SecretKey string
+}
+
+func (c LangfuseConfig) Enabled() bool { return c.Host != "" && c.PublicKey != "" && c.SecretKey != "" }
 
 type LimitsConfig struct {
 	GlobalIPPerMin int
@@ -164,6 +175,11 @@ func Load() (*Config, error) {
 			ChunkSize:    integer("RAG_CHUNK_SIZE", 800, fail),
 			ChunkOverlap: integer("RAG_CHUNK_OVERLAP", 100, fail),
 			TopK:         integer("RAG_TOP_K", 4, fail),
+		},
+		Langfuse: LangfuseConfig{
+			Host:      str("LANGFUSE_HOST", ""),
+			PublicKey: str("LANGFUSE_PUBLIC_KEY", ""),
+			SecretKey: str("LANGFUSE_SECRET_KEY", ""),
 		},
 		Limits: LimitsConfig{
 			GlobalIPPerMin: integer("RATE_LIMIT_IP_PER_MIN", 300, fail),

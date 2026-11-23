@@ -49,6 +49,33 @@ func (s *PgVectorStore) Replace(ctx context.Context, doc Document, chunks []Chun
 	})
 }
 
+// SearchShared searches a reserved shared collection across all owners (the
+// MFC regional corpus). The caller must restrict collection to the shared
+// allowlist; private collections are never searched here.
+func (s *PgVectorStore) SearchShared(ctx context.Context, q Query) ([]Hit, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT c.id, c.document_id, d.name, c.idx, c.content, 1 - (c.embedding <=> $1::vector) AS score
+		FROM rag_chunks c
+		JOIN rag_documents d ON d.id = c.document_id
+		WHERE c.dims = $2 AND d.status = 'ready' AND c.collection = $3
+		ORDER BY c.embedding <=> $1::vector
+		LIMIT $4`,
+		vectorLiteral(q.Embedding), len(q.Embedding), q.Collection, q.TopK)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Hit
+	for rows.Next() {
+		var h Hit
+		if err := rows.Scan(&h.ChunkID, &h.DocumentID, &h.DocumentName, &h.Index, &h.Content, &h.Score); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
 func (s *PgVectorStore) Search(ctx context.Context, q Query) ([]Hit, error) {
 	// dims filter: vectors from another embedding model are not comparable.
 	rows, err := s.pool.Query(ctx, `

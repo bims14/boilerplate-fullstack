@@ -16,6 +16,7 @@ import (
 	dbfs "boilerplate/db"
 	"boilerplate/internal/modules/agent"
 	"boilerplate/internal/modules/ai"
+	"boilerplate/internal/modules/appeals"
 	"boilerplate/internal/modules/audit"
 	"boilerplate/internal/modules/auth"
 	"boilerplate/internal/modules/files"
@@ -31,6 +32,7 @@ import (
 	"boilerplate/internal/platform/db"
 	"boilerplate/internal/platform/lock"
 	"boilerplate/internal/platform/metrics"
+	"boilerplate/internal/platform/observability"
 	"boilerplate/internal/platform/pubsub"
 	"boilerplate/internal/platform/queue"
 	"boilerplate/internal/platform/ratelimit"
@@ -70,6 +72,8 @@ type App struct {
 	MCP         *mcp.Service
 	RAG         *rag.Service
 	Agent       *agent.Service
+	Appeals     *appeals.Service
+	Tracer      *observability.Recorder
 
 	handlers handlers
 	closers  []func()
@@ -168,6 +172,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		a.Close()
 		return nil, err
 	}
+	a.wireAppeals()
 
 	// --- permission catalog: every module registers its own definitions ---
 	a.Permissions.Register(permissions.Permissions...)
@@ -178,6 +183,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	a.Permissions.Register(jobs.Permissions...)
 	a.Permissions.Register(a.aiPermissions()...)
 	a.Permissions.Register(agent.Permissions...)
+	a.Permissions.Register(appeals.Permissions...)
 	if err := a.Permissions.Sync(ctx); err != nil {
 		a.Close()
 		return nil, fmt.Errorf("sync permissions: %w", err)
@@ -210,6 +216,7 @@ func (a *App) RunBackground(ctx context.Context) *sync.WaitGroup {
 	}
 	a.runAIBackground(ctx, run)
 	a.runAgentBackground(ctx, run)
+	run(a.Tracer.Run)
 	return &wg
 }
 

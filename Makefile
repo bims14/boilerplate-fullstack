@@ -3,7 +3,7 @@ COMPOSE := docker compose
 ALL := --profile backend --profile frontend
 API_URL ?= http://localhost:8080
 
-.PHONY: help dev up down infra backend worker frontend test test-integration lint fmt migrate seed gen smoke load logs clean
+.PHONY: help dev up down infra backend worker frontend test test-integration lint fmt migrate seed seed-corpus gen smoke load logs clean
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -52,6 +52,9 @@ migrate: ## Apply migrations (host; needs `make infra`)
 
 seed: ## Apply migrations and create dev users
 	$(MAKE) -C backend seed
+
+seed-corpus: ## Seed the shared MFC RAG corpus into a running stack
+	API_URL=$(API_URL) ./scripts/seed-corpus.sh
 
 gen: ## Regenerate sqlc code and frontend API types from docs/openapi.yaml
 	$(MAKE) -C backend gen

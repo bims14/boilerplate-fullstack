@@ -120,6 +120,32 @@ type AiUsage struct {
 	CreatedAt    time.Time
 }
 
+type Appeal struct {
+	ID           uuid.UUID
+	OwnerID      uuid.UUID
+	Status       string
+	SourceFileID *uuid.UUID
+	RawText      string
+	MaskedText   string
+	PiiMap       []byte
+	Category     string
+	Confidence   float64
+	Entities     []byte
+	LawRefs      []byte
+	Draft        string
+	ApprovedText string
+	ExportFileID *uuid.UUID
+	Pipeline     []byte
+	CostUsd      float64
+	InputTokens  int64
+	OutputTokens int64
+	ProcessingMs int64
+	JobID        *uuid.UUID
+	Error        string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
 type AuditLog struct {
 	ID           int64
 	ActorID      *uuid.UUID
@@ -171,6 +197,21 @@ type Job struct {
 	UpdatedAt  time.Time
 	StartedAt  *time.Time
 	FinishedAt *time.Time
+}
+
+type LlmTrace struct {
+	ID           uuid.UUID
+	TraceID      string
+	Name         string
+	Model        string
+	Kind         string
+	InputTokens  int32
+	OutputTokens int32
+	CostUsd      float64
+	LatencyMs    int64
+	Input        string
+	Output       string
+	CreatedAt    time.Time
 }
 
 type Permission struct {
@@ -229,6 +270,24 @@ type Role struct {
 type RolePermission struct {
 	RoleID     uuid.UUID
 	Permission string
+}
+
+type SemanticCache struct {
+	ID        uuid.UUID
+	Namespace string
+	Query     string
+	Embedding pgvector.Vector
+	Dims      int32
+	Response  []byte
+	Hits      int64
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
+type SemanticCacheStat struct {
+	Namespace string
+	Lookups   int64
+	Hits      int64
 }
 
 type User struct {

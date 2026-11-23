@@ -290,6 +290,114 @@ paths:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/Error" }
 
+  /api/v1/appeals:
+    get:
+      tags: [appeals]
+      summary: List appeals (appeals:read; scope=all needs appeals:read:any)
+      parameters:
+        - { $ref: "#/components/parameters/page" }
+        - { $ref: "#/components/parameters/per_page" }
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/AppealStatus" } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: scope, in: query, schema: { type: string, enum: [mine, all] } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AppealPage" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [appeals]
+      summary: Create an appeal from text or an uploaded file (appeals:write)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AppealCreate" } } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Appeal" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /api/v1/appeals/stats:
+    get:
+      tags: [appeals]
+      summary: Appeal statistics (own; scope=all needs appeals:read:any)
+      parameters:
+        - { name: scope, in: query, schema: { type: string, enum: [mine, all] } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AppealStats" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/appeals/eval:
+    post:
+      tags: [appeals]
+      summary: Run the classification benchmark over the golden set (appeals:read:any)
+      responses:
+        "202": { description: Accepted, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/appeals/{id}:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    get:
+      tags: [appeals]
+      summary: Get an appeal (own, or any with appeals:read:any)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Appeal" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [appeals]
+      summary: Edit the draft before approval (appeals:write)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AppealUpdate" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Appeal" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [appeals]
+      summary: Delete an appeal
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/appeals/{id}/process:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post:
+      tags: [appeals]
+      summary: Run the sub-agent pipeline (appeals:process)
+      responses:
+        "202": { description: Accepted, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/appeals/{id}/approve:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post:
+      tags: [appeals]
+      summary: Approve the draft (appeals:approve)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Appeal" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/appeals/{id}/reject:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post:
+      tags: [appeals]
+      summary: Reject the draft (appeals:approve)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Appeal" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/appeals/{id}/export:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post:
+      tags: [appeals]
+      summary: Export the approved answer to PDF (appeals:approve)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/File" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /api/v1/appeals/{id}/traces:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    get:
+      tags: [appeals]
+      summary: LLM observability traces of the appeal pipeline (appeals:read)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/LlmTrace" } }
+        "404": { $ref: "#/components/responses/Error" }
+
   /api/v1/files:
     get:
       tags: [files]
@@ -839,6 +947,104 @@ components:
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/Item" } }
         meta: { $ref: "#/components/schemas/PageMeta" }
+
+    AppealStatus:
+      type: string
+      enum: [new, processing, review, approved, rejected, needs_human, failed]
+    LawRef:
+      type: object
+      required: [document_id, document_name, chunk_id, snippet, score, content]
+      properties:
+        document_id: { type: string, format: uuid }
+        document_name: { type: string }
+        chunk_id: { type: string, format: uuid }
+        snippet: { type: string }
+        score: { type: number }
+        content: { type: string }
+    PipelineStage:
+      type: object
+      required: [name, status, summary, duration_ms, input_tokens, output_tokens, cost_usd]
+      properties:
+        name: { type: string }
+        status: { type: string }
+        summary: { type: string }
+        duration_ms: { type: integer }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        cost_usd: { type: number }
+    Appeal:
+      type: object
+      required: [id, owner_id, status, masked_text, category, confidence, entities, law_refs, draft, approved_text, pipeline, cost_usd, input_tokens, output_tokens, processing_ms, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        owner_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/AppealStatus" }
+        source_file_id: { type: [string, "null"], format: uuid }
+        masked_text: { type: string }
+        category: { type: string }
+        confidence: { type: number }
+        entities: { type: object, additionalProperties: true }
+        law_refs: { type: array, items: { $ref: "#/components/schemas/LawRef" } }
+        draft: { type: string }
+        approved_text: { type: string }
+        export_file_id: { type: [string, "null"], format: uuid }
+        pipeline: { type: array, items: { $ref: "#/components/schemas/PipelineStage" } }
+        cost_usd: { type: number }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        processing_ms: { type: integer }
+        job_id: { type: [string, "null"], format: uuid }
+        error: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AppealCreate:
+      type: object
+      properties:
+        text: { type: string, maxLength: 32000 }
+        file_id: { type: string, format: uuid }
+    AppealUpdate:
+      type: object
+      properties:
+        draft: { type: string, maxLength: 32000 }
+    AppealPage:
+      type: object
+      required: [items, meta]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Appeal" } }
+        meta: { $ref: "#/components/schemas/PageMeta" }
+    AppealStats:
+      type: object
+      required: [total, new, processing, review, approved, rejected, needs_human, failed, avg_processing_ms, avg_cost_usd, input_tokens, output_tokens, cache_hit_rate]
+      properties:
+        total: { type: integer }
+        new: { type: integer }
+        processing: { type: integer }
+        review: { type: integer }
+        approved: { type: integer }
+        rejected: { type: integer }
+        needs_human: { type: integer }
+        failed: { type: integer }
+        avg_processing_ms: { type: number }
+        avg_cost_usd: { type: number }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        cache_hit_rate: { type: number }
+    LlmTrace:
+      type: object
+      required: [id, trace_id, name, model, kind, input_tokens, output_tokens, cost_usd, latency_ms, input, output, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        trace_id: { type: string }
+        name: { type: string }
+        model: { type: string }
+        kind: { type: string }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        cost_usd: { type: number }
+        latency_ms: { type: integer }
+        input: { type: string }
+        output: { type: string }
+        created_at: { type: string, format: date-time }
 
     File:
       type: object
