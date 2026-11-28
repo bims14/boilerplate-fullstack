@@ -23,6 +23,7 @@ tags:
   - { name: mcp }
   - { name: rag }
   - { name: agent }
+  - { name: drivee }
 
 paths:
   /healthz:
@@ -759,6 +760,231 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
+  /api/v1/drivee/shifts:
+    post:
+      tags: [drivee]
+      summary: Import one replay
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                orders: {type: string, format: binary}
+                feed_snapshots: {type: string, format: binary}
+                smart_notifications: {type: string, format: binary}
+                bids: {type: string, format: binary}
+                shift_id: {type: string}
+              required: [orders, feed_snapshots, smart_notifications]
+      responses:
+        '201':
+          description: Import one replay
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string, format: uuid}
+                  shift_id: {type: string}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/drivee/shifts/{id}:
+    parameters:
+    - {$ref: '#/components/parameters/id'}
+    get:
+      tags: [drivee]
+      summary: Read the current replay frame
+      responses:
+        '200':
+          description: Read the current replay frame
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DriveeView'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/drivee/shifts/{id}/start:
+    parameters:
+    - {$ref: '#/components/parameters/id'}
+    post:
+      tags: [drivee]
+      summary: Start replay
+      responses:
+        '200':
+          description: Start replay
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DriveeView'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/drivee/shifts/{id}/finish:
+    parameters:
+    - {$ref: '#/components/parameters/id'}
+    post:
+      tags: [drivee]
+      summary: Finish replay
+      responses:
+        '200':
+          description: Finish replay
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DriveeView'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/drivee/shifts/{id}/settings:
+    parameters:
+    - {$ref: '#/components/parameters/id'}
+    patch:
+      tags: [drivee]
+      summary: Update independent switches and filters
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DriveeSettings'}
+      responses:
+        '200':
+          description: Update independent switches and filters
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DriveeSettings'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/drivee/shifts/{id}/next:
+    parameters:
+    - {$ref: '#/components/parameters/id'}
+    post:
+      tags: [drivee]
+      summary: Get next available recommendation
+      responses:
+        '200':
+          description: Get next available recommendation
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - {$ref: '#/components/schemas/DriveeUtterance'}
+                - {type: 'null'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/drivee/shifts/{id}/commands:
+    parameters:
+    - {$ref: '#/components/parameters/id'}
+    post:
+      tags: [drivee]
+      summary: Process a transcribed driver command
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                command_id: {type: string, format: uuid}
+                ended_at: {type: string, format: date-time}
+                text: {type: string}
+                order_id: {type: integer, minimum: 0}
+              required: [command_id, ended_at, text]
+      responses:
+        '200':
+          description: Process a transcribed driver command
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DriveeUtterance'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/drivee/shifts/{id}/voice:
+    parameters:
+    - {$ref: '#/components/parameters/id'}
+    post:
+      tags: [drivee]
+      summary: Transcribe and execute an audio command
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                command_id: {type: string, format: uuid}
+                ended_at: {type: string, format: date-time}
+                audio: {type: string, format: binary}
+              required: [command_id, ended_at, audio]
+      responses:
+        '200':
+          description: Transcribe and execute an audio command
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DriveeUtterance'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/drivee/shifts/{id}/decisions:
+    parameters:
+    - {$ref: '#/components/parameters/id'}
+    post:
+      tags: [drivee]
+      summary: Manually bid or skip an available order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DriveeDecision'}
+      responses:
+        '200':
+          description: Manually bid or skip an available order
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DriveeDecision'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/drivee/shifts/{id}/utterances/{utterance}/audio:
+    parameters:
+    - {$ref: '#/components/parameters/id'}
+    - name: utterance
+      in: path
+      required: true
+      schema: {type: string}
+    get:
+      tags: [drivee]
+      summary: Synthesize speech for an issued utterance
+      responses:
+        '200':
+          description: Synthesize speech for an issued utterance
+          content:
+            audio/mpeg:
+              schema: {type: string, format: binary}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/drivee/shifts/{id}/utterances/{utterance}/played:
+    parameters:
+    - {$ref: '#/components/parameters/id'}
+    - name: utterance
+      in: path
+      required: true
+      schema: {type: string}
+    post:
+      tags: [drivee]
+      summary: Record the actual start of playback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                started_at: {type: string, format: date-time}
+              required: [started_at]
+      responses:
+        '200':
+          description: Record the actual start of playback
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DriveeUtterance'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/v1/drivee/shifts/{id}/log.csv:
+    parameters:
+    - {$ref: '#/components/parameters/id'}
+    get:
+      tags: [drivee]
+      summary: Download the contest log
+      responses:
+        '200':
+          description: Download the contest log
+          content:
+            text/csv:
+              schema: {type: string}
+        default: {$ref: '#/components/responses/Error'}
+
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -775,6 +1001,68 @@ components:
       description: Session started. The refresh token is set as an HttpOnly cookie.
       content: { application/json: { schema: { $ref: "#/components/schemas/TokenResponse" } } }
   schemas:
+    DriveeSettings:
+      type: object
+      properties:
+        smart_feed_enabled: {type: boolean}
+        voice_enabled: {type: boolean}
+        min_price: {type: integer, minimum: 0}
+        max_pickup_m: {type: integer, minimum: 0}
+    DriveeCard:
+      type: object
+      properties:
+        order_id: {type: integer, minimum: 0}
+        from_zone: {type: string}
+        to_zone: {type: string}
+        trip_duration_s: {type: integer, minimum: 0}
+        trip_distance_m: {type: integer, minimum: 0}
+        passenger_price: {type: integer, minimum: 0}
+        recommended_price: {type: integer, minimum: 0}
+        pickup_m: {type: integer, minimum: 0}
+        suggested_bid: {type: integer, minimum: 0}
+        rub_per_hour: {type: integer, minimum: 0}
+        matches_filters: {type: boolean}
+        reason: {type: string}
+    DriveeDecision:
+      type: object
+      properties:
+        action:
+          type: string
+          enum: [accept, bid, skip]
+        order_id: {type: integer, minimum: 0}
+        bid: {type: integer, minimum: 0}
+      required: [action, order_id]
+    DriveeUtterance:
+      type: object
+      properties:
+        id: {type: string}
+        text: {type: string}
+        action:
+          type: string
+          enum: [info, recommend, announce]
+        order_id: {type: integer, minimum: 0}
+        bid: {type: integer, minimum: 0}
+        issued_at: {type: string, format: date-time}
+        played_at: {type: string, format: date-time}
+      required: [id, text, action, issued_at]
+    DriveeView:
+      type: object
+      properties:
+        shift_id: {type: string}
+        ts: {type: string}
+        started: {type: boolean}
+        finished: {type: boolean}
+        settings: {$ref: '#/components/schemas/DriveeSettings'}
+        feed:
+          type: array
+          items: {$ref: '#/components/schemas/DriveeCard'}
+        notifications:
+          type: array
+          items: {$ref: '#/components/schemas/DriveeCard'}
+        decisions:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/DriveeDecision'}
+        earnings: {type: integer, minimum: 0}
     Error:
       type: object
       required: [error]
