@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { advance, createDriver, initialState, reduce, type Dataset, type State } from './engine'
-const data: Dataset = {
+export const data: Dataset = {
+  offerPolicy: {
+    pickupSpeedKmh: 25,
+    minimumSeconds: 60,
+    minimumRate: 600,
+    maxBidIncrease: 0.15,
+    notificationSeconds: 8,
+  },
   start: '2025-12-01T00:00:00',
   duration: 60,
   reactionSeconds: 3,
@@ -16,12 +23,12 @@ const data: Dataset = {
   historicalBidPrice: 250,
 }
 function setup(auto = true): State {
-  return { ...initialState(data), running: true, drivers: [createDriver('d1', 'Айсен', 1, 10, auto)] }
+  return { ...initialState(data), running: true, drivers: [createDriver('d1', 'Айсен', 1, 10, auto, false)] }
 }
 describe('CSV dispatch simulation', () => {
   it('offers to the nearest driver, completes the ride and counts revenue once', () => {
     const s = setup()
-    s.drivers.push(createDriver('d2', 'Иван', 2, 10))
+    s.drivers.push(createDriver('d2', 'Иван', 2, 10, true, false))
     const offered = advance(s, data, 1)
     expect(offered.drivers[0].status).toBe('offered')
     expect(offered.drivers[1].status).toBe('idle')

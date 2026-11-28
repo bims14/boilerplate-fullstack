@@ -1809,3 +1809,231 @@ h1 > small {
     transition: none !important;
   }
 }
+/* Shared jora offer mechanics in the driver's inspector. */
+.activity-panel {
+  overflow-y: auto;
+}
+.activity-panel > .panel-title {
+  position: sticky;
+  top: 0;
+  background: white;
+  z-index: 2;
+}
+.activity-panel .events-list {
+  flex: 0 0 auto;
+  max-height: 360px;
+  min-height: 180px;
+}
+.activity-panel .events-heading {
+  flex-shrink: 0;
+}
+.smart-panel {
+  margin-top: 18px;
+  border-top: 1px solid #e4eadc;
+  padding-top: 2px;
+}
+.smart-switch {
+  margin-top: 0;
+  border: 0;
+}
+.smart-switch > span,
+.assistant-box .auto-toggle > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.smart-caption {
+  font-size: 12px;
+  color: #89977c;
+  line-height: 1.6;
+  margin-top: 9px;
+}
+.smart-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 14px;
+}
+.smart-filters label {
+  font-size: 12px;
+  color: #7d8d6e;
+}
+.smart-filters input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid #dde5d3;
+  border-radius: 6px;
+  margin-top: 6px;
+  background: #f9fbf5;
+  color: #3f522f;
+}
+.smart-tabs {
+  display: flex;
+  gap: 14px;
+  border-bottom: 1px solid #e6ecde;
+  margin-top: 18px;
+}
+.smart-tabs button {
+  font-size: 12px;
+  padding: 0 0 10px;
+  border-bottom: 2px solid transparent;
+  color: #8f9e80;
+}
+.smart-tabs button.active {
+  border-color: #a6c77a;
+  color: #59723f;
+}
+.smart-feed {
+  max-height: 300px;
+  overflow: auto;
+  padding-top: 10px;
+}
+.smart-card {
+  border: 1px solid #e7ebdf;
+  border-radius: 7px;
+  padding: 10px;
+  margin-bottom: 8px;
+}
+.smart-card.recommended {
+  border-color: #cadab5;
+  background: #f7faf1;
+}
+.smart-card > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 7px;
+  font-size: 11px;
+  align-items: center;
+}
+.smart-card strong {
+  font-size: 12px;
+  font-weight: 550;
+}
+.smart-card > div > span {
+  color: #71865c;
+}
+.smart-card small {
+  font-size: 10px;
+  color: #9aaa87;
+}
+.smart-card p {
+  font-size: 11px;
+  color: #929f83;
+  margin: 8px 0;
+  line-height: 1.7;
+}
+.smart-card button {
+  font-size: 12px;
+  padding: 7px 10px;
+  width: 100%;
+  margin-top: 10px;
+}
+.smart-empty {
+  font-size: 12px;
+  color: #a0ad91;
+  line-height: 1.8;
+  padding: 10px 0;
+}
+.assistant-box {
+  padding-top: 5px;
+}
+.command-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0;
+}
+.command-presets button {
+  font-size: 11px;
+  background: #f0f5e8;
+  border: 1px solid #e3ebd8;
+  border-radius: 5px;
+  padding: 6px 8px;
+  color: #6c8256;
+}
+.assistant-box form {
+  display: flex;
+  gap: 6px;
+  border: 1px solid #dfe7d4;
+  border-radius: 6px;
+  padding: 7px;
+}
+.assistant-box form input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: none;
+  font-size: 12px;
+  background: white;
+}
+.assistant-box form button {
+  color: #7e9c5e;
+}
+.command-error {
+  font-size: 12px;
+  color: #ad6e52;
+  line-height: 1.6;
+  margin-top: 9px;
+}
+.assistant-reply {
+  padding: 10px;
+  background: #f0f6e6;
+  border: 1px solid #dfeace;
+  border-radius: 7px;
+  font-size: 12px;
+  color: #627a4b;
+  line-height: 1.7;
+  margin-top: 12px;
+}
+.offer-score {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #9a9e6a;
+  margin: 0 0 14px;
+}
+.offer-score strong {
+  color: #6f8b4a;
+  font-weight: 550;
+}
+.bid-button {
+  margin-top: 9px;
+  font-size: 12px;
+}
+.event.assistant .event-icon {
+  background: #eaf2df;
+  color: #7a9d55;
+}
+.event.command .event-icon {
+  background: #edf0f8;
+  color: #8b93ad;
+}
+@media (max-width: 1000px) and (min-width: 651px) {
+  .activity-panel {
+    height: 650px;
+    overflow: hidden;
+  }
+  .activity-panel .driver-details {
+    overflow: auto;
+  }
+  .activity-panel .events-list {
+    max-height: none;
+    min-height: 0;
+    overflow: auto;
+  }
+}
+@media (max-width: 650px) {
+  .activity-panel {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+  .activity-panel .events-list {
+    max-height: 320px;
+  }
+  .smart-feed {
+    max-height: 260px;
+  }
+}

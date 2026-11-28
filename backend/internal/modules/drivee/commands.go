@@ -28,9 +28,9 @@ type intent struct {
 }
 
 var (
-	minimum = regexp.MustCompile(`(от|минимум) ([0-9]+)`)
+	minimum  = regexp.MustCompile(`(от|минимум) ([0-9]+)`)
 	distance = regexp.MustCompile(`(до|не дальше|максимум) ([0-9]+([.,][0-9]+)?) (км|километр[а-я]*|метр[а-я]*|м)($| )`)
-	amount = regexp.MustCompile(`^(ставь|поставь|ставка|предложи) ([0-9]+)( руб(ль|ля|лей)?)?$`)
+	amount   = regexp.MustCompile(`^(ставь|поставь|ставка|предложи) ([0-9]+)( руб(ль|ля|лей)?)?$`)
 )
 var numbers = map[string]int{
 	"ноль": 0, "один": 1, "одну": 1, "две": 2, "два": 2, "двух": 2,
@@ -112,10 +112,10 @@ func interpret(ctx context.Context, svc *ai.Service, text string) intent {
 	}
 	// The model only classifies ambiguous phrasing. Order binding and mutations
 	// always go through the same validated command handler as the fast path.
-	ctx, cancel := context.WithTimeout(ctx, 2 * time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	reply, e := svc.Generate(ctx, ai.Request{
-		System: "Классифицируй русскую команду водителя. accept: брать по цене пассажира, bid: явная ставка, skip: пропустить, filter: минимальная цена/максимальная подача, reset: снять фильтры, earnings: заработок. При сомнении unknown. Цена в рублях, подача в метрах, отсутствующие числа 0. Только JSON.",
+		System:   "Классифицируй русскую команду водителя. accept: брать по цене пассажира, bid: явная ставка, skip: пропустить, filter: минимальная цена/максимальная подача, reset: снять фильтры, earnings: заработок. При сомнении unknown. Цена в рублях, подача в метрах, отсутствующие числа 0. Только JSON.",
 		Messages: []ai.Message{{Role: ai.RoleUser, Content: text}}, MaxTokens: 100,
 		JSONSchema: json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["accept","skip","bid","filter","reset","earnings","unknown"]},"price":{"type":"integer"},"pickup_m":{"type":"integer"}},"required":["kind","price","pickup_m"],"additionalProperties":false}`),
 	})
@@ -128,7 +128,7 @@ func interpret(ctx context.Context, svc *ai.Service, text string) intent {
 }
 
 func (s *State) apply(d *Dataset, c Command, in intent, now time.Time) (*Utterance, error) {
-	if reply := s.Speech["reply-" + c.ID]; reply != nil {
+	if reply := s.Speech["reply-"+c.ID]; reply != nil {
 		return reply, nil
 	}
 	if s.Started.IsZero() || !s.Settings.Voice || s.Finished != nil {

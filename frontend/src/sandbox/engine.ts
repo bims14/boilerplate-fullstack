@@ -4,7 +4,15 @@ export interface Source {
   sampled: number
   bytes: number
 }
+export interface OfferPolicy {
+  pickupSpeedKmh: number
+  minimumSeconds: number
+  minimumRate: number
+  maxBidIncrease: number
+  notificationSeconds: number
+}
 export interface Dataset {
+  offerPolicy: OfferPolicy
   start: string
   duration: number
   orders: {
@@ -15,6 +23,7 @@ export interface Dataset {
     distance: number
     duration: number
     price: number
+    recommended?: number
   }[]
   zones: { id: number; demand: number }[]
   drivers: { id: string; zone: number }[]
@@ -32,6 +41,10 @@ export interface Driver {
   home: number
   radius: number
   auto: boolean
+  smart: boolean
+  minPrice: number
+  maxPickupKm: number
+  offerExpiresAt: number
   status: DriverStatus
   orderId?: string
   until: number
@@ -42,12 +55,14 @@ export type Order = Dataset['orders'][number] & {
   status: 'waiting' | 'offered' | 'pickup' | 'trip' | 'done' | 'expired'
   driverId?: string
   rejected: string[]
+  smart?: boolean
+  bids?: { driverId: string; price: number; at: number }[]
 }
 export interface Event {
   id: number
   at: number
   text: string
-  kind: 'order' | 'offer' | 'done' | 'warning'
+  kind: 'order' | 'offer' | 'done' | 'warning' | 'assistant' | 'command'
   driverId?: string
 }
 export interface State {
@@ -84,8 +99,89 @@ const names = [
   'Денис',
   'Павел',
 ]
-export function createDriver(id: string, name: string, zone: number, radius = 25, auto = true): Driver {
-  return { id, name, zone, home: zone, radius, auto, status: 'idle', until: 0, earnings: 0, rides: 0 }
+export function createDriver(
+  id: string,
+  name: string,
+  zone: number,
+  radius = 25,
+  auto = true,
+  smart = true,
+): Driver {
+  return {
+    id,
+    name,
+    zone,
+    home: zone,
+    radius,
+    auto,
+    smart,
+    minPrice: 0,
+    maxPickupKm: 0,
+    offerExpiresAt: 0,
+    status: 'idle',
+    until: 0,
+    earnings: 0,
+    rides: 0,
+  }
+}
+export interface OfferCard {
+  order: Order
+  pickup: number
+  rate: number
+  bid: number
+  fits: boolean
+  recommended: boolean
+}
+// Port of drivee.AssessOffer from jora. The constants come from the same Go policy.
+export function assessOffer(data: Dataset, d: Driver, order: Order): OfferCard {
+  const policy = data.offerPolicy
+  const pickup = Math.round(distance(data, d.zone, order.from) * 1000)
+  const seconds = Math.max(policy.minimumSeconds, order.duration + (pickup * 3.6) / policy.pickupSpeedKmh)
+  const rate = Math.floor((order.price * 3600) / seconds)
+  const bid = Math.max(
+    order.price,
+    Math.min(order.recommended ?? order.price, Math.round(order.price * (1 + policy.maxBidIncrease))),
+  )
+  const fits = order.price >= d.minPrice && (!d.maxPickupKm || pickup <= d.maxPickupKm * 1000)
+  return { order, pickup, rate, bid, fits, recommended: fits && rate >= policy.minimumRate }
+}
+export function driverFeed(state: State, data: Dataset, d: Driver): OfferCard[] {
+  const cards = state.orders
+    .filter(
+      (o) =>
+        (o.status === 'waiting' || (o.status === 'offered' && o.driverId === d.id)) &&
+        !o.rejected.includes(d.id) &&
+        distance(data, d.zone, o.from) <= d.radius,
+    )
+    .map((o) => assessOffer(data, d, o))
+  if (d.smart)
+    cards.sort(
+      (a, b) =>
+        Number(b.fits) - Number(a.fits) ||
+        b.rate - a.rate ||
+        a.order.at - b.order.at ||
+        a.order.id.localeCompare(b.order.id),
+    )
+  return cards
+}
+function offer(s: State, data: Dataset, d: Driver, order: Order) {
+  order.status = 'offered'
+  order.driverId = d.id
+  order.smart = d.smart
+  d.status = 'offered'
+  d.orderId = order.id
+  const ttl = d.smart ? data.offerPolicy.notificationSeconds : 30
+  d.offerExpiresAt = s.time + ttl
+  d.until = d.auto ? s.time + Math.min(data.reactionSeconds, ttl - 1) : d.offerExpiresAt
+  const card = assessOffer(data, d, order)
+  emit(
+    s,
+    d.smart
+      ? `${d.name}: умное предложение #${order.id} · ${card.rate} ₽/ч · ставка ${card.bid} ₽`
+      : `${d.name} получил заказ #${order.id} · ${order.price} ₽`,
+    'offer',
+    d.id,
+  )
 }
 export function initialState(data: Dataset): State {
   const seeds = data.drivers.length ? data.drivers : data.zones.map((z) => ({ id: String(z.id), zone: z.id }))
@@ -113,7 +209,7 @@ export function distance(data: Dataset, a: number, b: number) {
 }
 function accept(s: State, driver: Driver, data: Dataset) {
   const order = s.orders.find((o) => o.id === driver.orderId && o.status === 'offered')
-  if (!order) return
+  if (!order || s.time >= driver.offerExpiresAt) return
   order.status = 'pickup'
   driver.status = 'pickup'
   driver.until = s.time + Math.max(15, Math.round((distance(data, driver.zone, order.from) / 30) * 3600))
@@ -145,7 +241,7 @@ export function advance(state: State, data: Dataset, seconds: number): State {
     for (const d of s.drivers) {
       if (d.status === 'idle' || d.until > s.time) continue
       if (d.status === 'offered') {
-        if (d.auto) accept(s, d, data)
+        if (d.auto && s.time < d.offerExpiresAt) accept(s, d, data)
         else decline(s, d)
         continue
       }
@@ -181,25 +277,43 @@ export function advance(state: State, data: Dataset, seconds: number): State {
         emit(s, `Заказ #${order.id}: водитель не найден`, 'warning')
         continue
       }
-      const candidates = s.drivers.filter(
-        (d) =>
-          d.status === 'idle' &&
-          !order.rejected.includes(d.id) &&
-          distance(data, d.zone, order.from) <= d.radius,
-      )
-      candidates.sort(
-        (a, b) =>
-          distance(data, a.zone, order.from) - distance(data, b.zone, order.from) || a.id.localeCompare(b.id),
-      )
-      const d = candidates[0]
-      if (!d) continue
-      order.status = 'offered'
-      order.driverId = d.id
-      d.status = 'offered'
-      d.orderId = order.id
-      d.until = s.time + (d.auto ? data.reactionSeconds : 30)
-      emit(s, `${d.name} получил заказ #${order.id} · ${order.price} ₽`, 'offer', d.id)
     }
+    // Smart mode ranks all available pairs by profitability, instead of taking
+    // the first order in the CSV. A reservation prevents duplicate assignment.
+    const smartPairs = s.drivers
+      .filter((d) => d.status === 'idle' && d.smart)
+      .flatMap((d) =>
+        driverFeed(s, data, d)
+          .filter((c) => c.order.status === 'waiting' && c.recommended)
+          .map((card) => ({ d, card })),
+      )
+      .sort(
+        (a, b) =>
+          b.card.rate - a.card.rate ||
+          a.card.pickup - b.card.pickup ||
+          a.d.id.localeCompare(b.d.id) ||
+          a.card.order.id.localeCompare(b.card.order.id),
+      )
+    for (const { d, card } of smartPairs)
+      if (d.status === 'idle' && card.order.status === 'waiting') offer(s, data, d, card.order)
+    for (const order of s.orders) {
+      if (order.status !== 'waiting') continue
+      const candidates = s.drivers
+        .filter(
+          (d) =>
+            !d.smart &&
+            d.status === 'idle' &&
+            !order.rejected.includes(d.id) &&
+            distance(data, d.zone, order.from) <= d.radius,
+        )
+        .sort(
+          (a, b) =>
+            distance(data, a.zone, order.from) - distance(data, b.zone, order.from) ||
+            a.id.localeCompare(b.id),
+        )
+      if (candidates[0]) offer(s, data, candidates[0], order)
+    }
+
     if (s.time >= data.duration && s.orders.every((o) => o.status === 'done' || o.status === 'expired')) {
       s.running = false
       break
@@ -215,6 +329,10 @@ export type Action =
   | { type: 'remove'; id: string }
   | { type: 'accept' | 'decline'; id: string }
   | { type: 'auto'; id: string }
+  | { type: 'settings'; id: string; smart?: boolean; minPrice?: number; maxPickupKm?: number }
+  | { type: 'select-offer'; id: string; orderId: string }
+  | { type: 'bid'; id: string; orderId: string; price: number }
+  | { type: 'command'; id: string; orderId?: string; text: string; intent: CommandIntent }
   | { type: 'reset' }
 export function reduce(state: State, action: Action, data: Dataset): State {
   if (action.type === 'tick') return advance(state, data, action.seconds)
@@ -224,7 +342,11 @@ export function reduce(state: State, action: Action, data: Dataset): State {
     return {
       ...initialState(data),
       speed: state.speed,
-      drivers: state.drivers.map((d) => createDriver(d.id, d.name, d.home, d.radius, d.auto)),
+      drivers: state.drivers.map((d) => ({
+        ...createDriver(d.id, d.name, d.home, d.radius, d.auto, d.smart),
+        minPrice: d.minPrice,
+        maxPickupKm: d.maxPickupKm,
+      })),
     }
   const s: State = structuredClone(state)
   if (action.type === 'add') {
@@ -234,11 +356,31 @@ export function reduce(state: State, action: Action, data: Dataset): State {
   }
   const d = s.drivers.find((d) => d.id === action.id)
   if (!d) return state
+  if (action.type === 'settings') {
+    if (action.smart !== undefined) d.smart = action.smart
+    if (action.minPrice !== undefined && Number.isFinite(action.minPrice))
+      d.minPrice = Math.max(0, Math.min(10000000, action.minPrice))
+    if (action.maxPickupKm !== undefined && Number.isFinite(action.maxPickupKm))
+      d.maxPickupKm = Math.max(0, Math.min(1000, action.maxPickupKm))
+  }
+  if (action.type === 'select-offer') {
+    const o = s.orders.find((o) => o.id === action.orderId)
+    if (
+      d.status === 'idle' &&
+      o?.status === 'waiting' &&
+      !o.rejected.includes(d.id) &&
+      distance(data, d.zone, o.from) <= d.radius
+    )
+      offer(s, data, d, o)
+  }
+  if (action.type === 'bid') placeBid(s, data, d, action.orderId, action.price)
+  if (action.type === 'command') applyCommand(s, data, d, action)
   if (action.type === 'accept' && d.status === 'offered') accept(s, d, data)
   if (action.type === 'decline' && d.status === 'offered') decline(s, d)
   if (action.type === 'auto') {
     d.auto = !d.auto
-    if (d.status === 'offered') d.until = s.time + (d.auto ? data.reactionSeconds : 30)
+    if (d.status === 'offered')
+      d.until = d.auto ? Math.min(d.offerExpiresAt - 1, s.time + data.reactionSeconds) : d.offerExpiresAt
   }
   if (action.type === 'remove') {
     if (d.orderId) {
@@ -253,6 +395,72 @@ export function reduce(state: State, action: Action, data: Dataset): State {
     emit(s, `${d.name} снят с линии`, 'warning')
   }
   return s
+}
+export interface CommandIntent {
+  kind: string
+  price: number
+  pickup_m: number
+}
+function placeBid(s: State, data: Dataset, d: Driver, orderId: string, price: number): boolean {
+  const o = s.orders.find((o) => o.id === orderId)
+  if (
+    !o ||
+    !Number.isFinite(price) ||
+    price <= 0 ||
+    price > 10000000 ||
+    !['idle', 'offered'].includes(d.status) ||
+    !driverFeed(s, data, d).some((c) => c.order.id === o.id) ||
+    (d.status === 'offered' && (d.orderId !== o.id || s.time >= d.offerExpiresAt))
+  )
+    return false
+  o.bids ??= []
+  o.bids.push({ driverId: d.id, price: Math.round(price), at: s.time })
+  if (d.orderId === o.id) decline(s, d)
+  else o.rejected.push(d.id)
+  emit(
+    s,
+    `${d.name}: отправлена ставка ${Math.round(price)} ₽ по #${o.id}. Результат торгов не моделируется.`,
+    'assistant',
+    d.id,
+  )
+  return true
+}
+function applyCommand(s: State, data: Dataset, d: Driver, action: Extract<Action, { type: 'command' }>) {
+  const { intent: command } = action
+  emit(s, `${d.name}: «${action.text}»`, 'command', d.id)
+  let response =
+    'Команда не распознана. Примеры: «бери», «пропусти», «ставь четыреста», «от трёхсот рублей», «не дальше трёх км».'
+  if (command.kind === 'earnings') response = `Заработано ${d.earnings} ₽ · ${d.rides} завершённых поездок.`
+  else if (command.kind === 'reset') {
+    d.minPrice = 0
+    d.maxPickupKm = 0
+    response = 'Ограничения цены и подачи сняты.'
+  } else if (command.kind === 'filter') {
+    if (command.price > 0 && command.price <= 10000000) d.minPrice = command.price
+    if (command.pickup_m > 0 && command.pickup_m <= 1000000) d.maxPickupKm = command.pickup_m / 1000
+    response = 'Условия рекомендаций обновлены.'
+  } else if (['accept', 'skip', 'bid', 'suggest', 'announce'].includes(command.kind)) {
+    const o = s.orders.find((o) => o.id === action.orderId)
+    if (!o || d.orderId !== o.id || d.status !== 'offered' || s.time >= d.offerExpiresAt)
+      response = 'Этот заказ уже недоступен. Выберите текущее предложение.'
+    else if (command.kind === 'accept') {
+      accept(s, d, data)
+      response = `Принят заказ #${o.id} по цене пассажира ${o.price} ₽.`
+    } else if (command.kind === 'skip') {
+      decline(s, d)
+      response = `Заказ #${o.id} пропущен.`
+    } else if (command.kind === 'bid') {
+      if (placeBid(s, data, d, o.id, command.price)) return
+      response = 'Некорректная сумма ставки.'
+    } else {
+      const card = assessOffer(data, d, o)
+      response =
+        command.kind === 'suggest'
+          ? `Советую ставку ${card.bid} ₽. Победа в торгах не гарантирована.`
+          : `Заказ #${o.id}: подача ${card.pickup} м, цена ${o.price} ₽, доходность ${card.rate} ₽/ч.`
+    }
+  }
+  emit(s, response, 'assistant', d.id)
 }
 export function clock(data: Dataset, time: number) {
   const date = new Date(`${data.start}Z`)

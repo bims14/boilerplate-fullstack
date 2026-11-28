@@ -4,7 +4,6 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
-	"math"
 	"sort"
 	"strconv"
 	"time"
@@ -95,15 +94,7 @@ func (s *State) card(d *Dataset, item Listing) Card {
 	if item.Price > 0 {
 		o.Price = item.Price
 	}
-	// Estimate pickup at 25 km/h. A one-minute floor limits outlier trips.
-	seconds := math.Max(60, float64(o.Duration) + float64(item.Pickup) * 3.6 / 25)
-	rate := int(float64(o.Price) * 3600 / seconds)
-	bid := o.Price
-	if o.Suggested > bid {
-		bid = min(o.Suggested, int(math.Round(float64(o.Price) * 1.15)))
-	}
-	fits := o.Price >= s.Settings.MinPrice && (s.Settings.MaxPickup == 0 || item.Pickup <= s.Settings.MaxPickup)
-	return Card{o, item.Pickup, bid, rate, fits, fmt.Sprintf("%d ₽/ч с учётом подачи", rate)}
+	return AssessOffer(o, item.Pickup, s.Settings)
 }
 
 func (s *State) view(d *Dataset, now time.Time) View {
@@ -189,7 +180,7 @@ func (s *State) recommendation(v View, now time.Time) *Utterance {
 			if heard[c.ID] {
 				continue
 			}
-			if c.Fits && c.Rate >= 600 && c.Rate > best.Rate {
+			if c.Fits && c.Rate >= DefaultOfferPolicy().MinimumRate && c.Rate > best.Rate {
 				best = c
 			}
 		}

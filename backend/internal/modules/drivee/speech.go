@@ -16,7 +16,7 @@ import (
 
 type speechAPI struct {
 	base, key, asr, tts, voice string
-	client *http.Client
+	client                     *http.Client
 }
 
 func speechFromEnv() speechAPI {
@@ -37,13 +37,13 @@ func (s speechAPI) post(ctx context.Context, path, kind string, body io.Reader) 
 	if s.base == "" {
 		return nil, apperr.Unavailable("speech_not_configured", "set DRIVEE_SPEECH_URL")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base + path, body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base+path, body)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", kind)
 	if s.key != "" {
-		req.Header.Set("Authorization", "Bearer " + s.key)
+		req.Header.Set("Authorization", "Bearer "+s.key)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -51,7 +51,7 @@ func (s speechAPI) post(ctx context.Context, path, kind string, body io.Reader) 
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		resp.Body.Close()
-		return nil, apperr.Unavailable("speech_provider_error", "speech provider returned " + resp.Status)
+		return nil, apperr.Unavailable("speech_provider_error", "speech provider returned "+resp.Status)
 	}
 	return resp.Body, nil
 }
@@ -83,7 +83,7 @@ func (s speechAPI) transcribe(ctx context.Context, file io.Reader, name string) 
 	var result struct {
 		Text string
 	}
-	if err := json.NewDecoder(io.LimitReader(resp, 64 << 10)).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp, 64<<10)).Decode(&result); err != nil {
 		return "", apperr.Unavailable("invalid_transcript", "invalid transcription response")
 	}
 	return strings.TrimSpace(result.Text), nil

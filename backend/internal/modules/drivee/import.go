@@ -49,6 +49,7 @@ type Dataset struct {
 }
 
 type row map[string]string
+
 func (r row) number(k string) (int, error) {
 	n, e := strconv.Atoi(r[k])
 	if e != nil || n < 0 || n > 2147483647 {

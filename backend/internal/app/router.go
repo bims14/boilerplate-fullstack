@@ -100,6 +100,7 @@ func (a *App) Router() http.Handler {
 			r.Use(mw.Timeout(cfg.Limits.RequestTimeout))
 			h.auth.PublicRoutes(r, authLimit)
 			r.Get("/simulation/dataset", simulation.NewHandler(simulation.DataDir()))
+			r.Post("/simulation/commands", simulation.Command)
 			r.Group(func(r chi.Router) {
 				r.Use(authn, perUser)
 				h.auth.Routes(r)

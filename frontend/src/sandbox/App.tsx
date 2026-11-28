@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import {
   clock,
+  assessOffer,
   createDriver,
   distance,
   initialState,
@@ -36,6 +37,7 @@ import {
   type State,
 } from './engine'
 import { SimulationMap } from './Map'
+import { SmartPanel } from './SmartPanel'
 const money = (value: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(value)
 const labels = { idle: 'На линии', offered: 'Новый заказ', pickup: 'Едет к пассажиру', trip: 'В поездке' }
 function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
@@ -199,6 +201,7 @@ function DriverDetails({
   dispatch: Dispatch<Action>
 }) {
   const order = state.orders.find((o) => o.id === d.orderId)
+  const card = order ? assessOffer(data, d, order) : null
   return (
     <div className="driver-details">
       <div className="detail-person">
@@ -243,12 +246,24 @@ function DriverDetails({
       {order ? (
         <div className="offer-card">
           <div className="offer-heading">
-            <span>{d.status === 'offered' ? 'Входящий заказ' : 'Текущий заказ'}</span>
+            <span>
+              {d.status === 'offered'
+                ? order.smart
+                  ? 'Умное предложение'
+                  : 'Входящий заказ'
+                : 'Текущий заказ'}
+            </span>
             <span>#{order.id}</span>
           </div>
           <strong className="offer-price">
             {money(order.price)} <small>₽</small>
           </strong>
+          {card && (
+            <div className="offer-score">
+              <strong>{card.rate} ₽/ч</strong>
+              <span>Ставка до {card.bid} ₽</span>
+            </div>
+          )}
           <div className="route">
             <div>
               <i />
@@ -287,6 +302,20 @@ function DriverDetails({
           <span>Ближайший заказ в радиусе {d.radius} км появится здесь</span>
         </div>
       )}
+      {d.status === 'offered' && card && (
+        <button
+          className="secondary full bid-button"
+          onClick={() => dispatch({ type: 'bid', id: d.id, orderId: card.order.id, price: card.bid })}
+        >
+          Предложить {card.bid} ₽
+        </button>
+      )}
+      {d.status === 'offered' && (
+        <p className="smart-caption">
+          Ставка отправляется без гарантии победы. Для ручного ответа используйте паузу или ×1.
+        </p>
+      )}
+      <SmartPanel key={d.id} driver={d} state={state} data={data} dispatch={dispatch} />
     </div>
   )
 }
@@ -322,6 +351,8 @@ function Sandbox({ data }: { data: Dataset }) {
             elapsedSeconds: state.time,
             drivers: state.drivers,
             orders: state.orders,
+            events: state.events,
+            offerPolicy: data.offerPolicy,
             metrics: { completed: state.completed, expired: state.expired, revenue: state.revenue },
           },
           null,
@@ -460,8 +491,8 @@ function Sandbox({ data }: { data: Dataset }) {
           <div className="dispatch-note">
             <Activity size={17} />
             <div>
-              <strong>Ближайший свободный</strong>
-              <p>Заказ получает водитель с минимальной подачей в пределах радиуса.</p>
+              <strong>Умное распределение</strong>
+              <p>В умном режиме — доходность и фильтры; в обычном — минимальная подача.</p>
             </div>
           </div>
         </aside>
@@ -701,13 +732,20 @@ function Sandbox({ data }: { data: Dataset }) {
           </div>
           <div className="data-explanation">
             <p>
-              <strong>Распределение.</strong> Ближайший свободный водитель в своём радиусе, расстояния из
-              zone_distances. Заказ ждёт 3 минуты; после отказа этому водителю повторно не предлагается.
+              <strong>Распределение.</strong> Умный режим ранжирует заказы по ₽/ч с учётом подачи при{' '}
+              {data.offerPolicy.pickupSpeedKmh} км/ч, порог {data.offerPolicy.minimumRate} ₽/ч. Обычный режим
+              выбирает ближайшего водителя. Расстояния — из zone_distances. Заказ ждёт 3 минуты; после отказа
+              этому водителю повторно не предлагается.
             </p>
             <p>
               <strong>Время.</strong> Автоприём через {data.reactionSeconds} с — медиана реакций в выборке
-              уведомлений. Ручной ответ — 30 с. Подача рассчитана при 30 км/ч, длительность поездки и цена
-              взяты из orders.
+              уведомлений. Ручной ответ — {data.offerPolicy.notificationSeconds} с для умного предложения и 30
+              с для обычного. Подача рассчитана при 30 км/ч, длительность поездки и цена взяты из orders.
+            </p>
+            <p>
+              <strong>Ставки.</strong> Рекомендованная цена ограничена повышением на{' '}
+              {Math.round(data.offerPolicy.maxBidIncrease * 100)}%. Отправленная ставка не считается
+              выигранным заказом или доходом. Команды используют парсер из jora.
             </p>
             <p>
               <strong>Контекст.</strong> Водители и стартовые зоны — из shifts и feed_snapshots. Спрос —

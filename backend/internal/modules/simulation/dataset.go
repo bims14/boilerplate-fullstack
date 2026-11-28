@@ -2,6 +2,7 @@
 package simulation
 
 import (
+	"boilerplate/internal/modules/drivee"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -17,13 +18,14 @@ import (
 )
 
 type Order struct {
-	ID       string  `json:"id"`
-	At       int     `json:"at"`
-	From     int     `json:"from"`
-	To       int     `json:"to"`
-	Distance float64 `json:"distance"`
-	Duration int     `json:"duration"`
-	Price    float64 `json:"price"`
+	ID          string  `json:"id"`
+	At          int     `json:"at"`
+	From        int     `json:"from"`
+	To          int     `json:"to"`
+	Distance    float64 `json:"distance"`
+	Duration    int     `json:"duration"`
+	Price       float64 `json:"price"`
+	Recommended float64 `json:"recommended"`
 }
 type Zone struct {
 	ID     int `json:"id"`
@@ -39,6 +41,7 @@ type Source struct {
 	Bytes   int64  `json:"bytes"`
 }
 type Dataset struct {
+	OfferPolicy          drivee.OfferPolicy `json:"offerPolicy"`
 	Start                string             `json:"start"`
 	Duration             int                `json:"duration"`
 	Orders               []Order            `json:"orders"`
@@ -96,7 +99,7 @@ func scan(dir, name string, limit int, visit func(row) error) (Source, error) {
 }
 
 func Load(dir string) (*Dataset, error) {
-	d := &Dataset{Distances: map[string]float64{}, Orders: []Order{}, Drivers: []Driver{}, Zones: []Zone{}, ReactionSeconds: 5}
+	d := &Dataset{OfferPolicy: drivee.DefaultOfferPolicy(), Distances: map[string]float64{}, Orders: []Order{}, Drivers: []Driver{}, Zones: []Zone{}, ReactionSeconds: 5}
 	var start time.Time
 	zoneDemand := map[int]int{}
 	driverZones := map[string]int{}
@@ -123,7 +126,7 @@ func Load(dir string) (*Dataset, error) {
 				return fmt.Errorf("orders must start with the earliest timestamp")
 			}
 			if offset <= 3600 {
-				d.Orders = append(d.Orders, Order{r["order_id"], offset, integer(r, "from_zone"), integer(r, "to_zone"), number(r, "trip_distance_m") / 1000, max(1, integer(r, "trip_duration_s")), number(r, "passenger_price")})
+				d.Orders = append(d.Orders, Order{r["order_id"], offset, integer(r, "from_zone"), integer(r, "to_zone"), number(r, "trip_distance_m") / 1000, max(1, integer(r, "trip_duration_s")), number(r, "passenger_price"), number(r, "recommended_price")})
 			}
 			return nil
 		}},

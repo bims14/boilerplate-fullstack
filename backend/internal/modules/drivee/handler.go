@@ -63,7 +63,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	for _, name := range []string{"orders", "feed_snapshots", "smart_notifications", "bids"} {
 		headers := r.MultipartForm.File[name]
 		if len(headers) == 0 {
-			headers = r.MultipartForm.File[name + ".csv"]
+			headers = r.MultipartForm.File[name+".csv"]
 		}
 		if len(headers) == 0 {
 			continue
@@ -103,6 +103,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 // Mutations lock only this driver's replay. Commit before returning a reply or
 // calling a speech provider so retries and competing API replicas agree.
 type operation func(*Dataset, *State, time.Time) (any, error)
+
 func (h *Handler) access(r *http.Request, write bool, op operation) (any, error) {
 	p, err := httpx.Principal(r)
 	if err != nil {
@@ -296,7 +297,7 @@ func (h *Handler) runCommand(w http.ResponseWriter, r *http.Request, cmd Command
 		return apperr.BadRequest("expected UUID command_id and ended_at")
 	}
 	cached, err := h.access(r, false, func(d *Dataset, s *State, now time.Time) (any, error) {
-		if reply := s.Speech["reply-" + cmd.ID]; reply != nil {
+		if reply := s.Speech["reply-"+cmd.ID]; reply != nil {
 			return reply, nil
 		}
 		if s.Started.IsZero() || s.Finished != nil || !s.Settings.Voice {

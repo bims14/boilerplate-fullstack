@@ -16,8 +16,8 @@ import (
 func sample(t *testing.T) Dataset {
 	t.Helper()
 	files := map[string]io.Reader{
-		"orders": strings.NewReader("order_id,from_zone,to_zone,trip_duration_s,trip_distance_m,passenger_price,recommended_price,status,final_price\n1,1,other,600,3000,400,420,done,9999\n2,2,3,1800,8000,150,150,cancel,\n"),
-		"feed_snapshots": strings.NewReader("shift_id,driver_id,ts,order_ids,pickup_m\n1,7,2026-01-01 10:00:10,2,4000\n1,7,2026-01-01 10:00:00,2;1,4000;200\n"),
+		"orders":              strings.NewReader("order_id,from_zone,to_zone,trip_duration_s,trip_distance_m,passenger_price,recommended_price,status,final_price\n1,1,other,600,3000,400,420,done,9999\n2,2,3,1800,8000,150,150,cancel,\n"),
+		"feed_snapshots":      strings.NewReader("shift_id,driver_id,ts,order_ids,pickup_m\n1,7,2026-01-01 10:00:10,2,4000\n1,7,2026-01-01 10:00:00,2;1,4000;200\n"),
 		"smart_notifications": strings.NewReader("shift_id,driver_id,sent_ts,order_id,pickup_m,price\n1,7,2026-01-01 10:00:01,1,200,400\n"),
 	}
 	d, err := Import(files, "")
@@ -152,7 +152,7 @@ func TestNotificationExpiresWithoutFeed(t *testing.T) {
 	d.Events = []Event{{At: d.Events[0].At, Smart: true, Listings: []Listing{{ID: 1, Pickup: 100}}}}
 	start := time.Now()
 	s := newState(start)
-	if len(s.view(&d, start.Add(notificationLifetime - time.Millisecond)).Notifications) != 1 {
+	if len(s.view(&d, start.Add(notificationLifetime-time.Millisecond)).Notifications) != 1 {
 		t.Fatal("notification expired too early")
 	}
 	if len(s.view(&d, start.Add(notificationLifetime)).Notifications) != 0 {
@@ -166,7 +166,7 @@ func TestNotificationExpiresWithoutFeed(t *testing.T) {
 
 func TestMalformedImport(t *testing.T) {
 	_, err := Import(map[string]io.Reader{
-		"orders": strings.NewReader("order_id,from_zone,to_zone,trip_duration_s,trip_distance_m,passenger_price,recommended_price\n1,1,2,60,50,200,220\n"),
+		"orders":         strings.NewReader("order_id,from_zone,to_zone,trip_duration_s,trip_distance_m,passenger_price,recommended_price\n1,1,2,60,50,200,220\n"),
 		"feed_snapshots": strings.NewReader("shift_id,driver_id,ts,order_ids,pickup_m\n1,7,2026-01-01 10:00:00,1;2,200\n"),
 	}, "")
 	if err == nil || !strings.Contains(err.Error(), "lengths differ") {
