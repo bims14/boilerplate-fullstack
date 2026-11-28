@@ -8,6 +8,8 @@ COPY frontend/ .
 # Empty = same origin: the browser calls /api/v1 on the page's own domain.
 ARG VITE_API_URL=
 ENV VITE_API_URL=$VITE_API_URL
+ARG VITE_2GIS_API_KEY=
+ENV VITE_2GIS_API_KEY=$VITE_2GIS_API_KEY
 RUN npm run build
 
 FROM caddy:2-builder AS caddy

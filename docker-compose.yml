@@ -12,6 +12,7 @@ x-backend: &backend
     DATABASE_URL: postgres://app:app@postgres:5432/app?sslmode=disable
     REDIS_URL: redis://redis:6379/0
     FILES_DIR: /data/uploads
+    SIMULATION_DATA_DIR: /data/drivee_test_data
     MCP_CONFIG: /app/mcp.json
     AGENT_CONFIG: /app/agent.json
     # LLM observability export (empty = disabled; local traces still recorded).
@@ -22,6 +23,7 @@ x-backend: &backend
     - uploads:/data/uploads
     - ./mcp.json:/app/mcp.json:ro
     - ./agent.json:/app/agent.json:ro
+    - ./backend/data/drivee_test_data:/data/drivee_test_data:ro
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_started }
@@ -84,7 +86,8 @@ services:
     build:
       context: ./frontend
       args:
-        VITE_API_URL: ${VITE_API_URL:-http://localhost:8080}
+        VITE_API_URL: ${VITE_API_URL:-}
+        VITE_2GIS_API_KEY: ${VITE_2GIS_API_KEY:-}
     ports: ["${FRONTEND_PORT:-5173}:80"]
     restart: unless-stopped
 

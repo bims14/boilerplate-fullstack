@@ -56,9 +56,8 @@ seed: ## Apply migrations and create dev users
 seed-corpus: ## Seed the shared MFC RAG corpus into a running stack
 	API_URL=$(API_URL) ./scripts/seed-corpus.sh
 
-gen: ## Regenerate sqlc code and frontend API types from docs/openapi.yaml
+gen: ## Regenerate sqlc backend code
 	$(MAKE) -C backend gen
-	cd frontend && npm run gen:api
 
 smoke: ## End-to-end smoke test against a running stack
 	API_URL=$(API_URL) ./scripts/smoke.sh
@@ -71,3 +70,7 @@ logs: ## Tail logs
 
 clean: ## Stop everything and delete volumes
 	$(COMPOSE) $(ALL) --profile infra down -v
+
+.PHONY: sandbox
+sandbox: ## Run the CSV sandbox API without Postgres or Redis (frontend: npm run dev)
+	cd backend && HTTP_ADDR=127.0.0.1:18080 go run ./cmd/sandbox

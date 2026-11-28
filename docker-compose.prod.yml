@@ -25,12 +25,14 @@ x-backend: &backend
     AUTO_MIGRATE: "false"
     WORKER_EMBEDDED: "false"
     FILES_DIR: /data/uploads
+    SIMULATION_DATA_DIR: /data/drivee_test_data
     MCP_CONFIG: /app/mcp.json
     AGENT_CONFIG: /app/agent.json
   volumes:
     - uploads:/data/uploads
     - ./mcp.json:/app/mcp.json:ro
     - ./agent.json:/app/agent.json:ro
+    - ./backend/data/drivee_test_data:/data/drivee_test_data:ro
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -100,6 +102,8 @@ services:
     build:
       context: .
       dockerfile: deploy/Dockerfile.caddy
+      args:
+        VITE_2GIS_API_KEY: ${VITE_2GIS_API_KEY:-}
     restart: unless-stopped
     ports: ["80:80", "443:443", "443:443/udp"]
     environment:

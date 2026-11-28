@@ -5,8 +5,10 @@ COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY . .
 # The API address is baked into the static bundle at build time.
-ARG VITE_API_URL=http://localhost:8080
+ARG VITE_API_URL=
+ARG VITE_2GIS_API_KEY=
 ENV VITE_API_URL=$VITE_API_URL
+ENV VITE_2GIS_API_KEY=$VITE_2GIS_API_KEY
 RUN npm run build
 
 FROM nginx:1.29-alpine

@@ -17,6 +17,7 @@ import (
 	"boilerplate/internal/modules/mcp"
 	"boilerplate/internal/modules/permissions"
 	"boilerplate/internal/modules/rag"
+	"boilerplate/internal/modules/simulation"
 	"boilerplate/internal/modules/users"
 	"boilerplate/internal/platform/httpx"
 	mw "boilerplate/internal/platform/middleware"
@@ -95,6 +96,7 @@ func (a *App) Router() http.Handler {
 			r.Use(mw.LoadShed(cfg.Limits.MaxInFlight, a.Metrics))
 			r.Use(mw.Timeout(cfg.Limits.RequestTimeout))
 			h.auth.PublicRoutes(r, authLimit)
+			r.Get("/simulation/dataset", simulation.NewHandler(simulation.DataDir()))
 			r.Group(func(r chi.Router) {
 				r.Use(authn, perUser)
 				h.auth.Routes(r)
