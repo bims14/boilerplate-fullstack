@@ -11,6 +11,7 @@ import (
 	"boilerplate/internal/modules/appeals"
 	"boilerplate/internal/modules/audit"
 	"boilerplate/internal/modules/auth"
+	"boilerplate/internal/modules/drivee"
 	"boilerplate/internal/modules/files"
 	"boilerplate/internal/modules/items"
 	"boilerplate/internal/modules/jobs"
@@ -25,6 +26,7 @@ import (
 )
 
 type handlers struct {
+	drivee      *drivee.Handler
 	auth        *auth.Handler
 	users       *users.Handler
 	permissions *permissions.Handler
@@ -43,6 +45,7 @@ func (a *App) buildHandlers() {
 	a.handlers = handlers{
 		auth: auth.NewHandler(a.Auth, auth.CookieOptions{Secure: a.Cfg.CookieSecure, SameSite: a.Cfg.CookieSameSite,
 			Domain: a.Cfg.CookieDomain, AllowedOrigins: a.Cfg.CORSOrigins}),
+		drivee:      drivee.NewHandler(a.Pool, a.AI),
 		users:       users.NewHandler(a.Users),
 		permissions: permissions.NewHandler(a.Permissions),
 		audit:       audit.NewHandler(a.Audit),
@@ -105,6 +108,7 @@ func (a *App) Router() http.Handler {
 				h.audit.Routes(r)
 				h.items.Routes(r)
 				h.appeals.Routes(r)
+				h.drivee.Routes(r, uploadLimit, a.limit("drivee-speech", 60, mw.ByUser))
 				a.appealTracesRoutes(r)
 				h.files.Routes(r, uploadLimit)
 				h.jobs.Routes(r)

@@ -161,6 +161,13 @@ type AuditLog struct {
 	CreatedAt    time.Time
 }
 
+type DriveeShift struct {
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+	Dataset []byte
+	State   []byte
+}
+
 type File struct {
 	ID           uuid.UUID
 	OwnerID      uuid.UUID
