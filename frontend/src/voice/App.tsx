@@ -12,7 +12,7 @@ import {
   Sparkles,
   Volume2,
 } from 'lucide-react'
-import { initialPhone, phoneReducer, estimate } from './model'
+import { initialPhone, phoneReducer, estimate, visibleOrders, filterSummary } from './model'
 import { Phone } from './Phone'
 import { useRecognition } from './useRecognition'
 import { useSpeech } from './useSpeech'
@@ -34,7 +34,7 @@ export function VoiceTestPage({ settingsPage = false }: { settingsPage?: boolean
     pendingTiming = useRef<number | null>(null)
   const spoken = useRef(new Set<string>()),
     lastGeneration = useRef(state.generation)
-  const current = state.orders.find((o) => o.id === (state.modalId ?? state.focusId) && o.status === 'feed')
+  const current = visibleOrders(state).find((o) => o.id === (state.modalId ?? state.focusId))
   const speechFunctions = useRef(speech),
     recognitionFunctions = useRef(recognition)
   useEffect(() => {
@@ -115,6 +115,7 @@ export function VoiceTestPage({ settingsPage = false }: { settingsPage?: boolean
       const o = state.orders.find((o) => o.id === latest.orderId && o.status === 'feed')
       if (
         o &&
+        estimate(o, state.settings).fits &&
         estimate(o, state.settings).tier !== 'ordinary' &&
         (speechSettings.frequency === 'normal' || estimate(o, state.settings).tier === 'great')
       )
@@ -252,6 +253,40 @@ export function VoiceTestPage({ settingsPage = false }: { settingsPage?: boolean
             <span>{state.running ? 'Поток идёт' : 'На паузе'}</span>
           </div>
           <hr />
+          <h3>Фильтры ленты</h3>
+          <label className="voice-field">
+            Минимальная цена заказа, ₽
+            <input
+              type="number"
+              min="0"
+              step="50"
+              value={state.settings.minPrice}
+              onChange={(e) => dispatch({ type: 'settings', settings: { minPrice: Number(e.target.value) } })}
+            />
+          </label>
+          <label className="voice-field">
+            Максимальная подача, км · 0 — без ограничения
+            <input
+              type="number"
+              min="0"
+              step="0.1"
+              value={state.settings.maxPickup}
+              onChange={(e) =>
+                dispatch({ type: 'settings', settings: { maxPickup: Number(e.target.value) } })
+              }
+            />
+          </label>
+          <p className="voice-hint" role="status">
+            {filterSummary(state.settings)}. В ленте: {visibleOrders(state).length}.
+          </p>
+          <button className="secondary" onClick={() => void submit('Сбрось фильтры')}>
+            Сбросить фильтры
+          </button>
+          <p className="voice-hint">
+            «Принимай заказы от 700 рублей» задаёт фильтр цены. Каждый заказ принимается отдельно командой
+            «бери».
+          </p>
+          <hr />
           <h3>Когда подсвечивать</h3>
           <label className="voice-field">
             Выгодный заказ, от ₽/ч
@@ -283,6 +318,18 @@ export function VoiceTestPage({ settingsPage = false }: { settingsPage?: boolean
               value={state.settings.costPerKm}
               onChange={(e) =>
                 dispatch({ type: 'settings', settings: { costPerKm: Number(e.target.value) } })
+              }
+            />
+          </label>
+          <label className="voice-field">
+            Комиссия, %
+            <input
+              type="number"
+              min="0"
+              max="70"
+              value={Math.round(state.settings.commission * 100)}
+              onChange={(e) =>
+                dispatch({ type: 'settings', settings: { commission: Number(e.target.value) / 100 } })
               }
             />
           </label>
@@ -377,16 +424,23 @@ export function VoiceTestPage({ settingsPage = false }: { settingsPage?: boolean
             </button>
           </form>
           <div className="voice-command-chips">
-            {['Бери', 'Пропусти', 'Подскажи ставку', 'Ставь четыреста', 'Сколько заработал'].map(
-              (command) => (
-                <button disabled={busy} key={command} onClick={() => void submit(command)}>
-                  {command}
-                </button>
-              ),
-            )}
+            {[
+              'Бери',
+              'Пропусти',
+              'От 700 рублей',
+              'Подача до 2 км',
+              'Выгодные от 900',
+              'Сбрось фильтры',
+              'Подскажи ставку',
+              'Сколько заработал',
+            ].map((command) => (
+              <button disabled={busy} key={command} onClick={() => void submit(command)}>
+                {command}
+              </button>
+            ))}
           </div>
           <div className="voice-context">
-            <span>Команда относится к</span>
+            <span>Действия — для выбранного заказа; фильтры и настройки — для всей ленты.</span>
             <strong>{current ? `заказу #${current.id}` : 'выбранному заказу в ленте'}</strong>
           </div>
           <div className="voice-latency">

@@ -1,4 +1,4 @@
-import type { PhoneOrder, PhoneState } from './model'
+import type { PhoneCommandIntent, PhoneOrder, PhoneSettings, PhoneState } from './model'
 export interface SpeechSettings {
   enabled: boolean
   pointA: boolean
@@ -109,12 +109,16 @@ const numbers: Record<string, number> = {
   пятьсот: 500,
   пятисот: 500,
   шестьсот: 600,
+  шестисот: 600,
   семьсот: 700,
+  семисот: 700,
   восемьсот: 800,
+  восьмисот: 800,
   девятьсот: 900,
+  девятисот: 900,
 }
 // Fast path mirrors the deterministic Go parser and is covered by Russian command regression cases.
-export function parseFastCommand(text: string) {
+export function parseFastCommand(text: string): PhoneCommandIntent {
   const words: string[] = []
   let value = -1
   for (const token of text.toLowerCase().replaceAll('ё', 'е').split(/\s+/)) {
@@ -154,7 +158,29 @@ export function parseFastCommand(text: string) {
   if (t.includes('сколько') && t.includes('заработ')) return { ...result, kind: 'earnings' }
   const bid = t.match(/^(ставь|поставь|ставка|предложи) ([0-9]+)( руб(ль|ля|лей)?)?$/)
   if (bid) return { ...result, kind: 'bid', price: Number(bid[2]) }
-  const min = t.match(/(от|минимум) ([0-9]+)/)
+  const settings: Partial<PhoneSettings> = {}
+  const amount = '([0-9]+(?:[.,][0-9]+)?)'
+  const greatRate = t.match(
+    new RegExp(`(?:модальн[а-я]* (?:окно )?|очень выгодн[а-я]* (?:заказ[а-я]* )?)(?:от |порог )?${amount}`),
+  )
+  const goodRate = !greatRate && t.match(new RegExp(`выгодн[а-я]* (?:заказ[а-я]* )?(?:от |порог )?${amount}`))
+  const cost = t.match(new RegExp(`расход[а-я]* (?:на км |на километр )?${amount}`))
+  const commission = t.match(new RegExp(`комисси[а-я]* ${amount}`))
+  if (greatRate) settings.greatRate = Number(greatRate[1].replace(',', '.'))
+  if (goodRate) settings.goodRate = Number(goodRate[1].replace(',', '.'))
+  if (cost) settings.costPerKm = Number(cost[1].replace(',', '.'))
+  if (commission) settings.commission = Number(commission[1].replace(',', '.')) / 100
+  if (Object.keys(settings).length) return { ...result, kind: 'settings', settings }
+  if (/без (?:ограничения (?:цены|по цене)|минимальной цены)|убери (?:фильтр цены|минимальную цену)/.test(t))
+    settings.minPrice = 0
+  if (
+    /без (?:ограничения (?:подачи|по подаче)|ограничений по подаче)|убери (?:радиус|ограничение подачи)/.test(
+      t,
+    )
+  )
+    settings.maxPickup = 0
+  const min = t.match(/(от|минимум|минимальная цена) ([0-9]+)/)
+  if (min && Number(min[2]) === 0) settings.minPrice = 0
   if (min) {
     result.kind = 'filter'
     result.price = Number(min[2])
@@ -162,9 +188,20 @@ export function parseFastCommand(text: string) {
   const pickup = t.match(
     /(до|не дальше|максимум) ([0-9]+([.,][0-9]+)?) (км|километр[а-я]*|метр[а-я]*|м)($| )/,
   )
+  if (pickup && Number(pickup[2].replace(',', '.')) === 0) settings.maxPickup = 0
   if (pickup) {
     result.kind = 'filter'
     result.pickup_m = Math.trunc(Number(pickup[2].replace(',', '.')) * (pickup[4].startsWith('к') ? 1000 : 1))
   }
-  return result
+  return Object.keys(settings).length
+    ? {
+        ...result,
+        kind: 'filter',
+        settings: {
+          ...(min ? { minPrice: result.price } : {}),
+          ...(pickup ? { maxPickup: result.pickup_m / 1000 } : {}),
+          ...settings,
+        },
+      }
+    : result
 }

@@ -23,6 +23,24 @@ export interface PhoneSettings {
   minPrice: number
   maxPickup: number
 }
+export interface PhoneCommandIntent extends CommandIntent {
+  settings?: Partial<PhoneSettings>
+}
+export function visibleOrders(s: PhoneState) {
+  return s.orders.filter((o) => o.status === 'feed' && o.expires > s.time && estimate(o, s.settings).fits)
+}
+export function filterSummary(s: PhoneSettings) {
+  return `Цена от ${s.minPrice} ₽; подача ${s.maxPickup ? `до ${s.maxPickup} км` : 'без ограничения'}`
+}
+function applySettings(s: PhoneState, settings: Partial<PhoneSettings>) {
+  for (const key of Object.keys(defaultSettings) as (keyof PhoneSettings)[]) {
+    const value = settings[key]
+    if (value !== undefined && Number.isFinite(value) && value >= 0 && value <= 10000000)
+      s.settings[key] = value
+  }
+  s.settings.greatRate = Math.max(s.settings.goodRate, s.settings.greatRate)
+  s.settings.commission = Math.min(0.7, s.settings.commission)
+}
 export interface PhoneLog {
   id: number
   at: number
@@ -146,11 +164,12 @@ function add(s: PhoneState, kind: 'next' | 'great') {
 function reconcile(s: PhoneState) {
   if (s.modalId) {
     const o = s.orders.find((o) => o.id === s.modalId)
-    if (!o || o.status !== 'feed' || s.time >= (s.modalUntil ?? Infinity)) {
+    if (!o || o.status !== 'feed' || !estimate(o, s.settings).fits || s.time >= (s.modalUntil ?? Infinity)) {
       s.modalId = undefined
       s.modalUntil = undefined
     }
   }
+  if (!visibleOrders(s).some((o) => o.id === s.focusId)) s.focusId = visibleOrders(s)[0]?.id
   if (!s.modalId && !s.activeId) {
     const best = s.orders
       .filter(
@@ -204,10 +223,10 @@ export type PhoneAction =
   | { type: 'reset' }
   | { type: 'settings'; settings: Partial<PhoneSettings> }
   | { type: 'tab'; tab: PhoneState['tab'] }
-  | { type: 'command'; text: string; orderId?: string; generation: number; intent: CommandIntent }
+  | { type: 'command'; text: string; orderId?: string; generation: number; intent: PhoneCommandIntent }
 function act(s: PhoneState, id: string | undefined, kind: 'accept' | 'skip' | 'bid', price = 0): string {
   const o = s.orders.find((o) => o.id === id)
-  if (!o || o.status !== 'feed' || o.expires <= s.time)
+  if (!o || o.status !== 'feed' || o.expires <= s.time || !estimate(o, s.settings).fits)
     return 'Этот заказ уже недоступен. Выберите заказ в ленте.'
   if (s.activeId) return 'Уже есть активная поездка. Сначала завершите её.'
   if (kind === 'accept') {
@@ -253,15 +272,10 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
   if (a.type === 'toggle') s.running = !s.running
   if (a.type === 'tab') s.tab = a.tab
   if (a.type === 'inject') add(s, a.kind)
-  if (a.type === 'settings') {
-    for (const [key, v] of Object.entries(a.settings))
-      if (Number.isFinite(v) && v >= 0) (s.settings as unknown as Record<string, number>)[key] = v
-    s.settings.greatRate = Math.max(s.settings.goodRate, s.settings.greatRate)
-    s.settings.commission = Math.min(0.7, s.settings.commission)
-  }
+  if (a.type === 'settings') applySettings(s, a.settings)
   if (a.type === 'select') {
     const o = s.orders.find((o) => o.id === a.id)
-    if (o?.status === 'feed') {
+    if (o?.status === 'feed' && estimate(o, s.settings).fits) {
       s.focusId = o.id
       s.modalId = o.id
       s.modalUntil = undefined
@@ -297,13 +311,21 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
       response = act(s, a.orderId, c.kind, c.price)
     else if (c.kind === 'earnings') response = `Заработано ${s.gross} ₽, завершено ${s.rides} поездок.`
     else if (c.kind === 'filter') {
-      if (c.price > 0 && c.price <= 10000000) s.settings.minPrice = c.price
-      if (c.pickup_m > 0 && c.pickup_m <= 1000000) s.settings.maxPickup = c.pickup_m / 1000
-      response = 'Фильтры обновлены.'
+      applySettings(
+        s,
+        c.settings ?? {
+          ...(c.price > 0 ? { minPrice: c.price } : {}),
+          ...(c.pickup_m > 0 ? { maxPickup: c.pickup_m / 1000 } : {}),
+        },
+      )
+      response = `Фильтры обновлены. ${filterSummary(s.settings)}. В ленте: ${visibleOrders(s).length}. Автоматическое принятие не включено.`
+    } else if (c.kind === 'settings' && c.settings) {
+      applySettings(s, c.settings)
+      response = `Настройки ленты: выгодные от ${s.settings.goodRate} ₽/ч, модальное окно от ${s.settings.greatRate} ₽/ч, расходы ${s.settings.costPerKm} ₽/км, комиссия ${Math.round(s.settings.commission * 100)}%.`
     } else if (c.kind === 'reset') {
       s.settings.minPrice = 0
       s.settings.maxPickup = 0
-      response = 'Фильтры сброшены.'
+      response = `Фильтры сброшены. ${filterSummary(s.settings)}. В ленте: ${visibleOrders(s).length}.`
     } else if (c.kind === 'announce' || c.kind === 'suggest')
       response =
         o?.status === 'feed' && o.expires > s.time

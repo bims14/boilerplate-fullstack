@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { estimate, initialPhone, phoneReducer } from './model'
+import { estimate, initialPhone, phoneReducer, visibleOrders } from './model'
 import { describeOrder, parseFastCommand, speechDefaults } from './speech'
 describe('phone order simulator', () => {
   it('highlights a profitable order and automatically opens only exceptional offers', () => {
@@ -99,4 +99,67 @@ describe('fast Russian command path', () => {
   ])('%s', (text, kind, price, pickup_m) =>
     expect(parseFastCommand(String(text))).toEqual({ kind, price, pickup_m }),
   )
+})
+
+describe('feed preferences from commands', () => {
+  const command = (s: ReturnType<typeof initialPhone>, text: string) =>
+    phoneReducer(s, {
+      type: 'command',
+      text,
+      intent: parseFastCommand(text),
+      generation: s.generation,
+      orderId: s.focusId,
+    })
+  it('applies the reported 700-ruble command to existing and future orders without accepting a ride', () => {
+    let s = initialPhone()
+    s.settings.greatRate = 3000
+    s.orders[1].price = 700
+    s = command(s, 'принимай Заказы от 700 руб')
+    expect(s.settings.minPrice).toBe(700)
+    expect(visibleOrders(s).map((o) => o.price)).toEqual([700])
+    expect(s.focusId).toBe(s.orders[1].id)
+    expect(s.activeId).toBeUndefined()
+    expect(s.logs[0].text).toContain('Цена от 700 ₽')
+    s = phoneReducer(s, { type: 'inject', kind: 'great' })
+    expect(s.modalId).toBeUndefined()
+    expect(visibleOrders(s)).toHaveLength(1)
+    s = command(s, 'сбрось фильтры')
+    expect(visibleOrders(s)).toHaveLength(3)
+  })
+  it('combines price and pickup, closes excluded offers and rejects commands bound to hidden orders', () => {
+    let s = phoneReducer(initialPhone(), { type: 'inject', kind: 'great' })
+    const id = s.modalId
+    s = command(s, 'от 300 рублей и не дальше 1 км')
+    expect(s.modalId).toBeUndefined()
+    expect(visibleOrders(s).map((o) => o.price)).toEqual([410])
+    s = phoneReducer(s, {
+      type: 'command',
+      text: 'бери',
+      intent: parseFastCommand('бери'),
+      orderId: id,
+      generation: s.generation,
+    })
+    expect(s.activeId).toBeUndefined()
+    expect(s.logs[0].text).toContain('недоступен')
+    s = command(s, 'от 0 рублей')
+    expect(s.settings.minPrice).toBe(0)
+    expect(s.settings.maxPickup).toBe(1)
+    s = command(s, 'без ограничения подачи')
+    expect(visibleOrders(s)).toHaveLength(3)
+  })
+  it('changes the same profitability settings as the manual controls', () => {
+    let s = command(initialPhone(), 'выгодные от 900')
+    expect(s.settings.goodRate).toBe(900)
+    s = command(s, 'модальное окно от 2500')
+    expect(s.settings.greatRate).toBe(2500)
+    s = command(s, 'расходы 15 рублей на км')
+    expect(s.settings.costPerKm).toBe(15)
+    s = command(s, 'комиссия 20 процентов')
+    expect(s.settings.commission).toBe(0.2)
+    expect(s.settings.minPrice).toBe(0)
+    s = command(s, 'очень выгодные заказы от 3000')
+    expect(s.settings.greatRate).toBe(3000)
+    s = command(s, 'расходы 0')
+    expect(s.settings.costPerKm).toBe(0)
+  })
 })

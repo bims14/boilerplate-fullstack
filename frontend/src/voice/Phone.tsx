@@ -14,7 +14,14 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
-import { estimate, type PhoneAction, type PhoneOrder, type PhoneState } from './model'
+import {
+  estimate,
+  filterSummary,
+  visibleOrders,
+  type PhoneAction,
+  type PhoneOrder,
+  type PhoneState,
+} from './model'
 import { useEffect, type Dispatch } from 'react'
 function RouteMap({ order }: { order: PhoneOrder }) {
   return (
@@ -173,9 +180,9 @@ function OfferDialog({
   )
 }
 export function Phone({ state: s, dispatch }: { state: PhoneState; dispatch: Dispatch<PhoneAction> }) {
-  const feed = s.orders.filter((o) => o.status === 'feed'),
+  const feed = visibleOrders(s),
     active = s.orders.find((o) => o.id === s.activeId),
-    modal = s.orders.find((o) => o.id === s.modalId && o.status === 'feed')
+    modal = s.orders.find((o) => o.id === s.modalId && o.status === 'feed' && estimate(o, s.settings).fits)
   const sorted =
     s.tab === 'priority'
       ? [...feed].sort((a, b) => estimate(b, s.settings).rate - estimate(a, s.settings).rate)
@@ -205,6 +212,11 @@ export function Phone({ state: s, dispatch }: { state: PhoneState; dispatch: Dis
         <div className="phone-content">
           {s.tab === 'feed' || s.tab === 'priority' ? (
             <>
+              {(s.settings.minPrice > 0 || s.settings.maxPickup > 0) && (
+                <div className="phone-tab-note" role="status">
+                  {filterSummary(s.settings)} · найдено {feed.length}
+                </div>
+              )}
               {s.tab === 'priority' && (
                 <div className="phone-tab-note">Заказы по убыванию ожидаемого дохода</div>
               )}
@@ -249,8 +261,12 @@ export function Phone({ state: s, dispatch }: { state: PhoneState; dispatch: Dis
               {!sorted.length && !active && (
                 <div className="phone-empty">
                   <Route size={32} />
-                  <strong>Ищем заказы рядом</strong>
-                  <p>Запустите поток или добавьте заказ в панели слева.</p>
+                  <strong>
+                    {s.settings.minPrice || s.settings.maxPickup
+                      ? 'Нет заказов по вашим фильтрам'
+                      : 'Ищем заказы рядом'}
+                  </strong>
+                  <p>Запустите поток, добавьте заказ или измените фильтры.</p>
                 </div>
               )}
             </>
