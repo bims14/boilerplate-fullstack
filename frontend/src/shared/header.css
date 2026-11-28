@@ -1,0 +1,126 @@
+.shared-header {
+  height: 74px;
+  background: #172219;
+  color: #edf6e7;
+  display: flex;
+  align-items: center;
+  gap: 42px;
+  padding: 0 30px;
+  border-bottom: 1px solid #2a3b26;
+  flex-shrink: 0;
+}
+.shared-brand {
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -1.8px;
+  white-space: nowrap;
+  line-height: 1;
+}
+.shared-brand span {
+  font-size: 17px;
+  letter-spacing: -0.6px;
+  font-weight: 500;
+  color: #bce980;
+  margin-left: 7px;
+}
+.shared-header nav {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  height: 100%;
+}
+.shared-header nav a {
+  height: 100%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border-bottom: 3px solid transparent;
+  padding-top: 3px;
+  font-size: 14px;
+  white-space: nowrap;
+  color: #a7b69b;
+}
+.shared-header nav a:hover {
+  color: #e4f5d4;
+}
+.shared-header nav a[aria-current='page'] {
+  color: #c9efa1;
+  border-bottom-color: #bce980;
+}
+.shared-environment {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #829b72;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.shared-environment i {
+  width: 6px;
+  height: 6px;
+  background: #9bc66d;
+  border-radius: 50%;
+}
+.app-shell,
+.lab-app {
+  min-height: calc(100dvh - 74px);
+}
+.sandbox-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sandbox-page-actions button {
+  font-size: 13px;
+}
+.sandbox-page-actions .scenario-date {
+  margin-right: 9px;
+}
+@media (max-width: 1100px) {
+  .shared-header {
+    gap: 28px;
+    padding: 0 20px;
+  }
+  .shared-header nav {
+    gap: 18px;
+  }
+  .shared-environment {
+    display: none;
+  }
+  .sandbox-page-actions .scenario-date {
+    display: none;
+  }
+}
+@media (max-width: 650px) {
+  .shared-header {
+    height: auto;
+    min-height: 112px;
+    padding: 15px 16px 0;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .shared-brand {
+    font-size: 28px;
+  }
+  .shared-header nav {
+    width: 100%;
+    height: 43px;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .shared-header nav a {
+    font-size: 12px;
+    gap: 5px;
+  }
+  .shared-header nav a svg {
+    width: 14px;
+  }
+  .app-shell,
+  .lab-app {
+    min-height: calc(100dvh - 112px);
+  }
+  .sandbox-page-actions {
+    margin-top: 15px;
+  }
+}

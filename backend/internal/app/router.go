@@ -101,6 +101,13 @@ func (a *App) Router() http.Handler {
 			h.auth.PublicRoutes(r, authLimit)
 			r.Get("/simulation/dataset", simulation.NewHandler(simulation.DataDir()))
 			r.Post("/simulation/commands", simulation.Command)
+			speech := simulation.NewSpeechServer()
+			r.Get("/simulation/speech", speech.ServeHTTP)
+			if cfg.Env == "local" {
+				r.Post("/simulation/speech", speech.ServeHTTP)
+			} else {
+				r.With(authn, perUser).Post("/simulation/speech", speech.ServeHTTP)
+			}
 			experiments := simulation.NewExperimentAPI(simulation.DataDir())
 			r.Get("/simulation/experiments/shifts", experiments.ServeHTTP)
 			r.Get("/simulation/experiments/scenario", experiments.ServeHTTP)

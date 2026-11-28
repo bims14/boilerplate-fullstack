@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest'
+import { estimate, initialPhone, phoneReducer } from './model'
+import { describeOrder, parseFastCommand, speechDefaults } from './speech'
+describe('phone order simulator', () => {
+  it('highlights a profitable order and automatically opens only exceptional offers', () => {
+    const s = initialPhone()
+    expect(estimate(s.orders[0], s.settings).tier).toBe('ordinary')
+    expect(estimate(s.orders[1], s.settings).tier).toBe('good')
+    expect(s.modalId).toBeUndefined()
+    const great = phoneReducer(s, { type: 'inject', kind: 'great' })
+    expect(great.modalId).toBe(great.orders[2].id)
+    expect(estimate(great.orders[2], great.settings).tier).toBe('great')
+    expect(great.modalUntil).toBe(8)
+  })
+  it('expires the notification at eight seconds without removing a still-available order', () => {
+    let s = phoneReducer(initialPhone(), { type: 'inject', kind: 'great' })
+    const id = s.modalId
+    s = phoneReducer(s, { type: 'toggle' })
+    for (let i = 0; i < 8; i++) s = phoneReducer(s, { type: 'tick' })
+    expect(s.modalId).toBeUndefined()
+    expect(s.orders.find((o) => o.id === id)?.status).toBe('feed')
+    expect(phoneReducer(s, { type: 'close' }).modalId).toBeUndefined()
+  })
+  it('binds commands to their captured order and rejects late commands after reset', () => {
+    const s = initialPhone(),
+      id = s.orders[0].id
+    const accepted = phoneReducer(s, {
+      type: 'command',
+      orderId: id,
+      text: 'бери',
+      generation: s.generation,
+      intent: { kind: 'accept', price: 0, pickup_m: 0 },
+    })
+    expect(accepted.activeId).toBe(id)
+    expect(accepted.gross).toBe(0)
+    const reset = phoneReducer(s, { type: 'reset' })
+    expect(
+      phoneReducer(reset, {
+        type: 'command',
+        orderId: id,
+        text: 'бери',
+        generation: s.generation,
+        intent: { kind: 'accept', price: 0, pickup_m: 0 },
+      }),
+    ).toBe(reset)
+  })
+  it('does not count counteroffers as won trips, and pays accepted orders only on completion', () => {
+    const s = initialPhone(),
+      id = s.orders[0].id,
+      bid = phoneReducer(s, { type: 'bid', id, price: 400 })
+    expect(bid.orders[0].bid).toBe(400)
+    expect(bid.gross).toBe(0)
+    expect(bid.activeId).toBeUndefined()
+    const accepted = phoneReducer(s, { type: 'accept', id }),
+      done = phoneReducer(accepted, { type: 'complete' })
+    expect(done.gross).toBe(250)
+    expect(phoneReducer(done, { type: 'complete' }).gross).toBe(250)
+  })
+  it('does not accept another order while already busy', () => {
+    const s = initialPhone(),
+      accepted = phoneReducer(s, { type: 'accept', id: s.orders[0].id })
+    expect(phoneReducer(accepted, { type: 'accept', id: s.orders[1].id }).activeId).toBe(s.orders[0].id)
+  })
+  it('speech field settings never change order preferences or send actions', () => {
+    const state = initialPhone(),
+      o = state.orders[0]
+    const settings = { ...speechDefaults, pointA: false, pointB: false, price: false, pickup: false }
+    expect(describeOrder(o, settings)).toBe('')
+    expect(state).toEqual(initialPhone())
+    expect(describeOrder(o, { ...settings, price: true })).toBe('Цена 250 рублей.')
+    expect(describeOrder(o, { ...speechDefaults, mode: 'brief' })).not.toContain('118 к1')
+    expect(describeOrder(o, { ...speechDefaults, mode: 'full' })).toContain('118 к1')
+  })
+  it('rejects stale selected orders instead of silently acting on a newly arrived one', () => {
+    let s = phoneReducer(initialPhone(), { type: 'toggle' })
+    const id = s.orders[0].id
+    for (let i = 0; i < 121; i++) s = phoneReducer(s, { type: 'tick' })
+    s = phoneReducer(s, {
+      type: 'command',
+      orderId: id,
+      generation: s.generation,
+      text: 'бери',
+      intent: { kind: 'accept', price: 0, pickup_m: 0 },
+    })
+    expect(s.activeId).toBeUndefined()
+    expect(s.logs[0].text).toContain('недоступен')
+  })
+})
+describe('fast Russian command path', () => {
+  it.each([
+    ['Бери', 'accept', 0, 0],
+    ['Ставь четыреста!', 'bid', 400, 0],
+    ['Предложи 350 рублей', 'bid', 350, 0],
+    ['Только от трёхсот рублей и не дальше трёх км', 'filter', 300, 3000],
+    ['До 1,5 км', 'filter', 0, 1500],
+    ['Сбрось фильтры', 'reset', 0, 0],
+    ['Сколько заработал', 'earnings', 0, 0],
+    ['Подскажи ставку', 'suggest', 0, 0],
+  ])('%s', (text, kind, price, pickup_m) =>
+    expect(parseFastCommand(String(text))).toEqual({ kind, price, pickup_m }),
+  )
+})

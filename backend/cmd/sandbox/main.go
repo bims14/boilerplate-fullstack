@@ -5,6 +5,7 @@ import (
 	"boilerplate/internal/modules/simulation"
 	"context"
 	"errors"
+	"github.com/joho/godotenv"
 	"log"
 	"net/http"
 	"os"
@@ -14,11 +15,14 @@ import (
 )
 
 func main() {
+	_ = godotenv.Load()
+	_ = godotenv.Load("backend/.env")
 	addr := os.Getenv("HTTP_ADDR")
 	if addr == "" {
 		addr = ":8080"
 	}
 	mux := http.NewServeMux()
+	mux.Handle("/api/v1/simulation/speech", simulation.NewSpeechServer())
 	experiments := simulation.NewExperimentAPI(simulation.DataDir())
 	mux.Handle("GET /api/v1/simulation/experiments/shifts", experiments)
 	mux.Handle("GET /api/v1/simulation/experiments/scenario", experiments)

@@ -2,6 +2,8 @@ import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './sandbox/App'
 import { ExperimentApp } from './experiment/App'
+import { AppHeader, type Page } from './shared/AppHeader'
+import { VoiceTestPage } from './voice/App'
 import './index.css'
 function Root() {
   const [mode, setMode] = useState(location.hash)
@@ -10,7 +12,19 @@ function Root() {
     window.addEventListener('hashchange', update)
     return () => window.removeEventListener('hashchange', update)
   }, [])
-  return mode === '#sandbox' ? <App /> : <ExperimentApp />
+  const page: Page = mode === '#sandbox' ? 'sandbox' : mode.startsWith('#voice') ? 'voice' : 'experiment'
+  return (
+    <>
+      <AppHeader page={page} />
+      {page === 'sandbox' ? (
+        <App />
+      ) : page === 'voice' ? (
+        <VoiceTestPage settingsPage={mode === '#voice-settings'} />
+      ) : (
+        <ExperimentApp />
+      )}
+    </>
+  )
 }
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

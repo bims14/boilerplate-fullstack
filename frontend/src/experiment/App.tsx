@@ -4,7 +4,6 @@ import {
   ChevronDown,
   Clock3,
   Download,
-  FlaskConical,
   Info,
   LoaderCircle,
   Pause,
@@ -86,19 +85,6 @@ export function ExperimentApp() {
   }, [id, attempt])
   return (
     <div className="lab-app">
-      <header className="lab-header">
-        <a className="brand-word" href="#experiment">
-          drivee<span>lab</span>
-        </a>
-        <nav>
-          <a href="#experiment" className="active">
-            <FlaskConical size={16} />
-            Эксперимент
-          </a>
-          <a href="#sandbox">Песочница города</a>
-        </nav>
-        <span className="lab-header-label">ОДИН ВОДИТЕЛЬ · ФИКСИРОВАННЫЙ РЫНОК</span>
-      </header>
       {!scenario ? (
         <div className="lab-loading">
           {error ? (

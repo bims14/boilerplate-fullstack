@@ -376,30 +376,6 @@ function Sandbox({ data }: { data: Dataset }) {
   )
   return (
     <div className="app-shell">
-      <header className="app-header">
-        <a href="/" className="brand" aria-label="Drivee Lab">
-          <span className="brand-word">
-            drivee<span>lab</span>
-          </span>
-          <span className="brand-divider" />
-          <span className="brand-caption">Песочница</span>
-        </a>
-        <div className="header-right">
-          <a href="#experiment" className="header-button">
-            Эксперимент · 1 водитель
-          </a>
-          <span className="sandbox-badge">
-            <span /> Симуляция
-          </span>
-          <button className="header-button" onClick={() => setModal('data')}>
-            <Database size={16} /> Данные CSV
-          </button>
-          <button className="icon-button" aria-label="Экспортировать результаты" onClick={exportRun}>
-            <Download size={18} />
-          </button>
-          <div className="header-avatar">D</div>
-        </div>
-      </header>
       <div className="workspace-heading">
         <div>
           <div className="eyebrow">DISPATCH SANDBOX</div>
@@ -408,17 +384,21 @@ function Sandbox({ data }: { data: Dataset }) {
             <small>Новый сценарий</small>
           </h1>
         </div>
-        <div className="scenario-date">
-          <Clock3 size={15} />
-          <span>
-            {new Date(`${data.start}Z`).toLocaleDateString('ru-RU', {
-              timeZone: 'UTC',
-              day: 'numeric',
-              month: 'long',
-              year: 'numeric',
-            })}{' '}
-            · время датасета
-          </span>
+        <div className="sandbox-page-actions">
+          <div className="scenario-date">
+            <Clock3 size={15} />
+            <span>
+              {new Date(`${data.start}Z`).toLocaleDateString('ru-RU', { timeZone: 'UTC' })} · время датасета
+            </span>
+          </div>
+          <button className="secondary" onClick={() => setModal('data')}>
+            <Database size={16} />
+            Данные CSV
+          </button>
+          <button className="secondary" aria-label="Экспортировать результаты" onClick={exportRun}>
+            <Download size={16} />
+            Экспорт
+          </button>
         </div>
       </div>
       <main className="workspace">
