@@ -1,0 +1,831 @@
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import {
+  Activity,
+  ChevronDown,
+  Clock3,
+  Download,
+  FlaskConical,
+  Info,
+  LoaderCircle,
+  Pause,
+  Play,
+  RotateCcw,
+  Settings2,
+} from 'lucide-react'
+import {
+  advanceExperiment,
+  createExperiment,
+  historical,
+  labReducer,
+  net,
+  netPerHour,
+  timeLabel,
+  type Config,
+  type Experiment,
+  type History,
+  type Metrics,
+  type Scenario,
+  type Shift,
+  type World,
+} from './engine'
+import { ZoneMap } from './ZoneMap'
+import './lab.css'
+const money = (n: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(n)
+const signed = (n: number) => (n > 0 ? '+' : '') + money(n)
+const phaseLabels = {
+  idle: 'Ожидание заказов',
+  offered: 'Решение водителя',
+  pickup: 'Подача',
+  trip: 'Поездка',
+}
+const apiBase = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+async function getJSON<T>(path: string, signal: AbortSignal): Promise<T> {
+  const r = await fetch(apiBase + path, { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) })
+  if (!r.ok) {
+    let message = 'Не удалось загрузить сценарий'
+    try {
+      message = (await r.json()).error || message
+    } catch {
+      /* non-JSON proxy errors */
+    }
+    throw new Error(message)
+  }
+  return r.json() as Promise<T>
+}
+export function ExperimentApp() {
+  const [shifts, setShifts] = useState<Shift[]>([]),
+    [id, setId] = useState(''),
+    [scenario, setScenario] = useState<Scenario | null>(null),
+    [error, setError] = useState(''),
+    [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const c = new AbortController()
+    setError('')
+    getJSON<Shift[]>('/api/v1/simulation/experiments/shifts', c.signal)
+      .then((list) => {
+        if (!list.length) throw new Error('Нет смен для эксперимента')
+        setShifts(list)
+        setId((old) => old || list[0].id)
+      })
+      .catch((e: Error) => {
+        if (!c.signal.aborted) setError(e.message)
+      })
+    return () => c.abort()
+  }, [attempt])
+  useEffect(() => {
+    if (!id) return
+    const c = new AbortController()
+    setScenario(null)
+    setError('')
+    getJSON<Scenario>(`/api/v1/simulation/experiments/scenario?shift_id=${encodeURIComponent(id)}`, c.signal)
+      .then(setScenario)
+      .catch((e: Error) => {
+        if (!c.signal.aborted) setError(e.message)
+      })
+    return () => c.abort()
+  }, [id, attempt])
+  return (
+    <div className="lab-app">
+      <header className="lab-header">
+        <a className="brand-word" href="#experiment">
+          drivee<span>lab</span>
+        </a>
+        <nav>
+          <a href="#experiment" className="active">
+            <FlaskConical size={16} />
+            Эксперимент
+          </a>
+          <a href="#sandbox">Песочница города</a>
+        </nav>
+        <span className="lab-header-label">ОДИН ВОДИТЕЛЬ · ФИКСИРОВАННЫЙ РЫНОК</span>
+      </header>
+      {!scenario ? (
+        <div className="lab-loading">
+          {error ? (
+            <>
+              <Info size={32} />
+              <h1>Не удалось загрузить смену</h1>
+              <p role="alert">{error}</p>
+              <p>
+                Запустите актуальный API: <code>make sandbox</code>
+              </p>
+              <button className="primary" onClick={() => setAttempt(attempt + 1)}>
+                Повторить
+              </button>
+            </>
+          ) : (
+            <>
+              <LoaderCircle className="spin" size={32} />
+              <h1>Собираем историческую смену</h1>
+              <p>Читаем поток CSV и восстанавливаем ставки, поездки и рынок…</p>
+            </>
+          )}
+        </div>
+      ) : (
+        <Laboratory key={scenario.shift.id} scenario={scenario} shifts={shifts} onShift={setId} />
+      )}
+    </div>
+  )
+}
+function Settings({
+  config,
+  onApply,
+  onClose,
+}: {
+  config: Config
+  onApply: (c: Config) => void
+  onClose: () => void
+}) {
+  const [draft, setDraft] = useState(config)
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    dialog.current?.showModal()
+  }, [])
+  const fields: {
+    key: keyof Config
+    label: string
+    min: number
+    max: number
+    step: number
+    percent?: boolean
+  }[] = [
+    { key: 'seed', label: 'Seed — повторяемая случайность', min: 0, max: 2147483647, step: 1 },
+    { key: 'costPerKm', label: 'Расходы, ₽/км', min: 0, max: 100, step: 1 },
+    { key: 'commission', label: 'Комиссия, %', min: 0, max: 70, step: 1, percent: true },
+    { key: 'fixedPerHour', label: 'Постоянные расходы, ₽/час линии', min: 0, max: 2000, step: 10 },
+    { key: 'speedKmh', label: 'Скорость подачи, км/ч', min: 5, max: 80, step: 5 },
+    { key: 'radius', label: 'Радиус поиска, км', min: 0.001, max: 50, step: 0.001 },
+    {
+      key: 'acceptProbability',
+      label: 'Вероятность реакции водителя, %',
+      min: 0,
+      max: 100,
+      step: 5,
+      percent: true,
+    },
+    {
+      key: 'winProbability',
+      label: 'Вероятность получения заказа, %',
+      min: 0,
+      max: 100,
+      step: 5,
+      percent: true,
+    },
+    { key: 'adherence', label: 'Следование рекомендациям, %', min: 0, max: 100, step: 5, percent: true },
+    { key: 'minPrice', label: 'Минимальная цена в рекомендациях, ₽', min: 0, max: 10000, step: 50 },
+    { key: 'minRate', label: 'Порог ожидаемого чистого дохода, ₽/ч', min: 0, max: 5000, step: 50 },
+  ]
+  return (
+    <dialog
+      ref={dialog}
+      className="lab-settings"
+      aria-labelledby="lab-settings-title"
+      onCancel={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <section>
+        <h2 id="lab-settings-title">Условия эксперимента</h2>
+        <p>Это явные допущения модели. Применение начнёт оба прогона заново.</p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            onApply(draft)
+          }}
+        >
+          <div className="lab-settings-grid">
+            {fields.map((f) => (
+              <label key={f.key}>
+                {f.label}
+                <input
+                  required
+                  type="number"
+                  min={f.min}
+                  max={f.max}
+                  step={f.step}
+                  value={f.percent ? Math.round(draft[f.key] * 100) : draft[f.key]}
+                  onChange={(e) =>
+                    setDraft({ ...draft, [f.key]: Number(e.target.value) / (f.percent ? 100 : 1) })
+                  }
+                />
+              </label>
+            ))}
+          </div>
+          <p>
+            Вероятности пока задаются вручную, без обучения на всей истории. Одинаковые случайные события
+            связаны с seed и ID заказа в обеих копиях.
+          </p>
+          <div className="lab-modal-actions">
+            <button type="button" className="secondary" onClick={onClose}>
+              Отмена
+            </button>
+            <button className="primary" type="submit">
+              Применить и сбросить
+            </button>
+          </div>
+        </form>
+      </section>
+    </dialog>
+  )
+}
+function IncomeChart({
+  state,
+  scenario,
+  onSeek,
+}: {
+  state: Experiment
+  scenario: Scenario
+  onSeek: (t: number) => void
+}) {
+  const [hover, setHover] = useState<number | null>(null)
+  const values = state.samples.flatMap((x) => [x.history, x.baseline, x.smart]),
+    min = Math.min(0, ...values),
+    max = Math.max(100, ...values),
+    span = max - min
+  const x = (t: number) => 52 + (t / scenario.duration) * 890,
+    y = (value: number) => 170 - ((value - min) / span) * 145
+  const path = (key: 'history' | 'baseline' | 'smart') =>
+    state.samples.map((p, i) => `${i ? 'L' : 'M'}${x(p.at)},${y(p[key])}`).join(' ')
+  const point = hover === null ? null : state.samples[hover]
+  return (
+    <section className="lab-chart panel">
+      <div className="lab-section-heading">
+        <div>
+          <h2>Чистый доход за смену</h2>
+          <p>Комиссия, пробег и постоянные расходы включены. Незавершённые поездки ещё не оплачены.</p>
+        </div>
+        <div className="chart-legend">
+          <span className="history">История</span>
+          <span className="baseline">Обычный прогон</span>
+          <span className="smart">Рекомендации</span>
+        </div>
+      </div>
+      <svg viewBox="0 0 980 215" role="img" aria-label="График накопленного чистого дохода трёх прогонов">
+        <title>Серый — история, синий — обычный выбор, зелёный — рекомендации</title>
+        {[0, 0.5, 1].map((f) => {
+          const v = min + f * span
+          return (
+            <g key={f}>
+              <line x1="52" x2="942" y1={y(v)} y2={y(v)} stroke="#e4e9df" />
+              <text x="42" y={y(v) + 4} textAnchor="end" fontSize="11" fill="#919c86">
+                {money(v)}
+              </text>
+            </g>
+          )
+        })}
+        <path d={path('history')} fill="none" stroke="#a2a99d" strokeWidth="2" strokeDasharray="5 4" />
+        <path d={path('baseline')} fill="none" stroke="#7297bd" strokeWidth="2.5" />
+        <path d={path('smart')} fill="none" stroke="#709f3e" strokeWidth="3" />
+        {[0, 0.25, 0.5, 0.75, 1].map((f) => (
+          <text key={f} x={x(f * scenario.duration)} y="199" textAnchor="middle" fontSize="11" fill="#919c86">
+            {timeLabel(scenario, f * scenario.duration).slice(0, 5)}
+          </text>
+        ))}
+        {state.samples.map((p, i) => (
+          <circle
+            key={p.at}
+            cx={x(p.at)}
+            cy={y(p.smart)}
+            r="7"
+            fill="transparent"
+            tabIndex={0}
+            role="button"
+            aria-label={`Перейти к ${timeLabel(scenario, p.at)}`}
+            onMouseEnter={() => setHover(i)}
+            onFocus={() => setHover(i)}
+            onClick={() => onSeek(p.at)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') onSeek(p.at)
+            }}
+          >
+            <title>
+              {timeLabel(scenario, p.at)} · рекомендации {money(p.smart)} ₽ · обычный {money(p.baseline)} ₽
+            </title>
+          </circle>
+        ))}
+      </svg>
+      {point && (
+        <p className="chart-point">
+          {timeLabel(scenario, point.at)} · история {money(point.history)} ₽ · обычный {money(point.baseline)}{' '}
+          ₽ · рекомендации {money(point.smart)} ₽
+        </p>
+      )}
+    </section>
+  )
+}
+function Lane({
+  title,
+  subtitle,
+  world,
+  scenario,
+  config,
+  time,
+  color,
+  historyMode = false,
+}: {
+  title: string
+  subtitle: string
+  world: World | History
+  scenario: Scenario
+  config: Config
+  time: number
+  color: 'history' | 'baseline' | 'smart'
+  historyMode?: boolean
+}) {
+  const m = world.metrics,
+    order = scenario.orders.find((o) => o.id === world.current)
+  return (
+    <article className={`lab-lane panel ${color}`}>
+      <div className="lane-heading">
+        <div>
+          <span className="lane-label">{subtitle}</span>
+          <h2>{title}</h2>
+        </div>
+        <span className={`lane-phase ${world.phase}`}>{phaseLabels[world.phase]}</span>
+      </div>
+      <div className="lane-money">
+        <div>
+          <span>Чистый доход</span>
+          <strong>
+            {money(net(m, config, time))}
+            <small>₽</small>
+          </strong>
+        </div>
+        <div>
+          <span>За час линии</span>
+          <strong>
+            {money(netPerHour(m, config, time))}
+            <small>₽/ч</small>
+          </strong>
+        </div>
+      </div>
+      <ZoneMap scenario={scenario} world={world} time={time} color={color} />
+      <div className="lane-current">
+        <span>
+          Зона {world.zone}
+          {order ? ` · заказ #${order.id}` : ''}
+        </span>
+        <strong>{order ? `${order.from} → ${order.to} · ${order.price} ₽` : 'Водитель свободен'}</strong>
+      </div>
+      <div className="lane-numbers">
+        <div>
+          <strong>{m.completed}</strong>
+          <span>поездок</span>
+        </div>
+        <div>
+          <strong>{m.emptyKm.toFixed(1)} км</strong>
+          <span>пустой пробег</span>
+        </div>
+        <div>
+          <strong>{Math.round(m.idleSeconds / 60)} мин</strong>
+          <span>простой и решения</span>
+        </div>
+      </div>
+      {historyMode && (
+        <p className="lane-note">
+          Фактический заработок из завершённых ставок. Расходы оценены по тем же настройкам, что в симуляциях.
+        </p>
+      )}
+    </article>
+  )
+}
+function Laboratory({
+  scenario: s,
+  shifts,
+  onShift,
+}: {
+  scenario: Scenario
+  shifts: Shift[]
+  onShift: (id: string) => void
+}) {
+  const [state, dispatch] = useReducer(
+    (e: Experiment, a: Parameters<typeof labReducer>[1]) => labReducer(e, a, s),
+    s,
+    createExperiment,
+  )
+  const [settings, setSettings] = useState(false),
+    [left, setLeft] = useState<'history' | 'baseline'>('history'),
+    [showMethod, setShowMethod] = useState(false)
+  const [batch, setBatch] = useState<{ key: string; values: number[] } | null>(null)
+  const [batchBusy, setBatchBusy] = useState(false)
+  const batchEpoch = useRef({ value: 0 })
+  const configKey = JSON.stringify(state.config)
+  useEffect(() => {
+    const epoch = batchEpoch.current
+    epoch.value++
+    setBatchBusy(false)
+    return () => {
+      epoch.value++
+    }
+  }, [configKey])
+  async function repeatSeeds() {
+    const epoch = ++batchEpoch.current.value,
+      key = configKey,
+      values: number[] = []
+    setBatchBusy(true)
+    try {
+      for (let i = 0; i < 5; i++) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        if (epoch !== batchEpoch.current.value) return
+        const trial = advanceExperiment(
+          { ...createExperiment(s, { ...state.config, seed: state.config.seed + i }), running: true },
+          s,
+          s.duration,
+        )
+        values.push(
+          net(trial.smart.metrics, trial.config, trial.time) -
+            net(trial.baseline.metrics, trial.config, trial.time),
+        )
+      }
+      if (epoch === batchEpoch.current.value) setBatch({ key, values })
+    } finally {
+      if (epoch === batchEpoch.current.value) setBatchBusy(false)
+    }
+  }
+  const history = useMemo(() => historical(s, state.time), [s, state.time])
+  useEffect(() => {
+    if (!state.running) return
+    const id = setInterval(() => dispatch({ type: 'tick', seconds: state.speed }), 1000)
+    return () => clearInterval(id)
+  }, [state.running, state.speed])
+  const smartNet = net(state.smart.metrics, state.config, state.time),
+    baseNet = net(state.baseline.metrics, state.config, state.time),
+    historyNet = net(history.metrics, state.config, state.time)
+  const events = useMemo(
+    () =>
+      [
+        ...state.baseline.events.map((e) => ({ ...e, run: 'Обычный' })),
+        ...state.smart.events.map((e) => ({ ...e, run: 'Рекомендации' })),
+      ].sort((a, b) => b.at - a.at),
+    [state.baseline.events, state.smart.events],
+  )
+  const candidates = state.smart.alternatives
+  function exportRun() {
+    const payload = {
+      scenario: s.shift,
+      config: state.config,
+      time: state.time,
+      historical: history,
+      baseline: state.baseline,
+      smart: state.smart,
+      samples: state.samples,
+      assumptions:
+        'Fixed historical market; manually configured response/win probabilities; no counterfactual price bidding; conditional estimates, not causal effects',
+    }
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }),
+    )
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `drivee-driver-${s.shift.driver}-seed-${state.config.seed}.json`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  function finish() {
+    dispatch({ type: 'seek', time: s.duration })
+  }
+  return (
+    <main className="lab-main">
+      <div className="lab-title">
+        <div>
+          <div className="eyebrow">ЛАБОРАТОРИЯ СТРАТЕГИЙ</div>
+          <h1>Одна смена. Два возможных пути.</h1>
+          <p>Сравниваем обычный выбор с рекомендациями, сохраняя один и тот же рынок.</p>
+        </div>
+        <div className="lab-title-actions">
+          <button className="secondary" onClick={() => setSettings(true)}>
+            <Settings2 size={16} />
+            Условия
+          </button>
+          <button className="secondary" onClick={exportRun}>
+            <Download size={16} />
+            Экспорт
+          </button>
+        </div>
+      </div>
+      <section className="lab-scenario panel">
+        <label>
+          Историческая смена
+          <select
+            aria-label="Историческая смена"
+            value={s.shift.id}
+            onChange={(e) => onShift(e.target.value)}
+          >
+            {shifts.map((shift) => (
+              <option key={shift.id} value={shift.id}>
+                Водитель {shift.driver} · смена {shift.id} · {shift.rides} поездок
+              </option>
+            ))}
+          </select>
+        </label>
+        <div>
+          <Clock3 size={16} />
+          <span>
+            {s.shift.start.slice(0, 10)} · {timeLabel(s, 0)}–{timeLabel(s, s.duration)}
+          </span>
+        </div>
+        <span className="lab-seed">Seed {state.config.seed}</span>
+        <button className="lab-method-button" onClick={() => setShowMethod(!showMethod)}>
+          <Info size={16} />
+          Как считаем
+          <ChevronDown size={14} />
+        </button>
+      </section>
+      <div className="lab-assumption">
+        <Info size={15} />
+        <p>
+          Сценарная оценка. Реакции и получение заказа моделируются, остальные водители следуют истории. Рост
+          дохода требует проверки в реальном эксперименте.
+        </p>
+      </div>
+      <section className="lab-kpis">
+        <div className="panel">
+          <span>Эффект рекомендаций в модели</span>
+          <strong className={smartNet - baseNet >= 0 ? 'positive' : 'negative'}>
+            {signed(smartNet - baseNet)} ₽
+          </strong>
+          <p>Рекомендации минус обычный прогон</p>
+        </div>
+        <div className="panel">
+          <span>Чистый доход с рекомендациями</span>
+          <strong>{money(netPerHour(state.smart.metrics, state.config, state.time))} ₽/ч</strong>
+          <p>За всё время на линии</p>
+        </div>
+        <div className="panel">
+          <span>Расхождение обычной модели с историей</span>
+          <strong>{signed(baseNet - historyNet)} ₽</strong>
+          <p>Проверка достоверности, а не эффект помощника</p>
+        </div>
+      </section>
+      <section className="lab-player panel">
+        <button
+          className="play-button"
+          disabled={state.time >= s.duration}
+          aria-label={state.running ? 'Приостановить эксперимент' : 'Запустить эксперимент'}
+          onClick={() => dispatch({ type: 'toggle' })}
+        >
+          {state.running ? <Pause size={18} /> : <Play size={18} />}
+        </button>
+        <div className="lab-time">
+          <strong>{timeLabel(s, state.time)}</strong>
+          <span>
+            {state.time >= s.duration ? 'Смена завершена' : state.running ? 'Общий ход времени' : 'На паузе'}
+          </span>
+        </div>
+        <input
+          aria-label="Время эксперимента"
+          type="range"
+          min="0"
+          max={s.duration}
+          step="1"
+          value={state.time}
+          onChange={(e) => dispatch({ type: 'seek', time: Number(e.target.value) })}
+        />
+        <div className="lab-speeds">
+          {[1, 30, 60, 300].map((speed) => (
+            <button
+              className={state.speed === speed ? 'active' : ''}
+              key={speed}
+              onClick={() => dispatch({ type: 'speed', speed })}
+            >
+              ×{speed}
+            </button>
+          ))}
+        </div>
+        <button className="secondary" onClick={finish}>
+          До конца
+        </button>
+        <button
+          className="icon-button"
+          aria-label="Сбросить эксперимент"
+          onClick={() => dispatch({ type: 'reset' })}
+        >
+          <RotateCcw size={17} />
+        </button>
+      </section>
+      <div className="lab-lane-controls">
+        <div>
+          <button className={left === 'history' ? 'active' : ''} onClick={() => setLeft('history')}>
+            История
+          </button>
+          <button className={left === 'baseline' ? 'active' : ''} onClick={() => setLeft('baseline')}>
+            Обычный прогон
+          </button>
+        </div>
+        <span>Слева — ориентир. Справа — новая стратегия.</span>
+      </div>
+      <section className="lab-lanes">
+        <Lane
+          title={left === 'history' ? 'Как было в данных' : 'Обычный выбор'}
+          subtitle={left === 'history' ? 'ИСТОРИЧЕСКАЯ ЛИНИЯ' : 'КОНТРОЛЬНАЯ СИМУЛЯЦИЯ'}
+          world={left === 'history' ? history : state.baseline}
+          scenario={s}
+          config={state.config}
+          time={state.time}
+          color={left}
+          historyMode={left === 'history'}
+        />
+        <Lane
+          title="С выгодными поездками"
+          subtitle="ЭКСПЕРИМЕНТАЛЬНАЯ ЛИНИЯ"
+          world={state.smart}
+          scenario={s}
+          config={state.config}
+          time={state.time}
+          color="smart"
+        />
+      </section>
+      <IncomeChart state={state} scenario={s} onSeek={(time) => dispatch({ type: 'seek', time })} />
+      <section className="lab-repeat panel">
+        <div>
+          <h2>Устойчивость на пяти seed</h2>
+          <p>
+            Одна смена и те же условия, пять парных повторов. Это диапазон сценариев, не доверительный
+            интервал.
+          </p>
+          {batch?.key === configKey && (
+            <strong>
+              Разница чистого дохода: {signed(Math.min(...batch.values))}…{signed(Math.max(...batch.values))}{' '}
+              ₽ · средняя {signed(batch.values.reduce((a, b) => a + b, 0) / batch.values.length)} ₽
+            </strong>
+          )}
+        </div>
+        <button className="secondary" disabled={batchBusy} onClick={() => void repeatSeeds()}>
+          {batchBusy ? 'Считаем 5 повторов…' : 'Проверить 5 seed'}
+        </button>
+      </section>
+      <section className="lab-metrics panel">
+        <div className="lab-section-heading">
+          <div>
+            <h2>Результат на одинаковом времени</h2>
+            <p>Только завершённые поездки приносят выручку; затраты начисляются по мере движения.</p>
+          </div>
+          <span>{Math.round(state.time / 60)} мин на линии</span>
+        </div>
+        <div className="lab-table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Линия</th>
+                <th>Выручка</th>
+                <th>Чистый доход</th>
+                <th>₽/час линии</th>
+                <th>Поездки</th>
+                <th>Подача</th>
+                <th>Простой</th>
+                <th>Ожидание пассажира</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(
+                [
+                  { name: 'История', m: history.metrics },
+                  { name: 'Обычный прогон', m: state.baseline.metrics },
+                  { name: 'Рекомендации', m: state.smart.metrics },
+                ] as { name: string; m: Metrics }[]
+              ).map((row) => (
+                <tr key={row.name}>
+                  <th>{row.name}</th>
+                  <td>{money(row.m.gross)} ₽</td>
+                  <td>{money(net(row.m, state.config, state.time))} ₽</td>
+                  <td>{money(netPerHour(row.m, state.config, state.time))}</td>
+                  <td>{row.m.completed}</td>
+                  <td>{row.m.emptyKm.toFixed(1)} км</td>
+                  <td>{Math.round(row.m.idleSeconds / 60)} мин</td>
+                  <td>
+                    {row.m.pickups ? Math.round(row.m.passengerWait / row.m.pickups / 60) + ' мин' : '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="lab-footnote">
+          В конце смены незавершённые модельные поездки: обычный{' '}
+          {Number(['pickup', 'trip'].includes(state.baseline.phase))}, рекомендации{' '}
+          {Number(['pickup', 'trip'].includes(state.smart.phase))}. Сводка shifts: {s.shift.rides} поездок,{' '}
+          {money(s.shift.earnings)} ₽; фактический итог в таблице восстанавливается по bids и может
+          отличаться.
+        </p>
+      </section>
+      <div className="lab-bottom">
+        <section className="lab-decisions panel">
+          <div className="lab-section-heading">
+            <div>
+              <h2>Почему выбран этот заказ</h2>
+              <p>Последнее сравнение доступных вариантов в экспериментальной линии.</p>
+            </div>
+          </div>
+          {candidates.length ? (
+            candidates.map((card, i) => (
+              <div className="lab-choice" key={card.orderId}>
+                <div>
+                  <span>
+                    {i === 0 ? 'Лучший по оценке' : 'Альтернатива'} · #{card.orderId}
+                  </span>
+                  <strong>{money(card.rate)} ₽/ч</strong>
+                </div>
+                <p>{card.reason}</p>
+              </div>
+            ))
+          ) : (
+            <p className="lab-empty">
+              Запустите эксперимент: каждые 15 секунд свободный водитель сравнивает доступные заказы.
+            </p>
+          )}
+          {state.smart.offer && (
+            <p className="lab-footnote">
+              Последнее выбранное предложение: #{state.smart.offer.orderId}. При неполном следовании
+              рекомендациям водитель может выбрать ближайший заказ.
+            </p>
+          )}
+        </section>
+        <section className="lab-events panel">
+          <div className="lab-section-heading">
+            <div>
+              <h2>
+                <Activity size={16} />
+                Точки расхождения
+              </h2>
+              <p>Откройте событие, чтобы вернуться к этому моменту.</p>
+            </div>
+          </div>
+          <div className="lab-events-list">
+            {events.length ? (
+              events.slice(0, 50).map((e, i) => (
+                <button
+                  key={`${e.run}-${e.at}-${e.type}-${i}`}
+                  onClick={() => dispatch({ type: 'seek', time: e.at })}
+                >
+                  <time>{timeLabel(s, e.at)}</time>
+                  <div>
+                    <span>
+                      {e.run} · #{e.orderId}
+                    </span>
+                    <strong>{e.text}</strong>
+                    {e.reason && <small>{e.reason}</small>}
+                  </div>
+                </button>
+              ))
+            ) : (
+              <p className="lab-empty">События появятся после запуска.</p>
+            )}
+          </div>
+        </section>
+      </div>
+      {showMethod && (
+        <section className="lab-method panel">
+          <h2>Что известно и что мы моделируем</h2>
+          <p>
+            История: фактические ставки, времена принятия и завершения, цены и снимки ленты выбранного
+            водителя. Фон: поступление заказов, наблюдаемые отмены и принятия конкурентами. Модель видит эти
+            события только по мере наступления времени.
+          </p>
+          <p>
+            Обе симуляции начинают из зоны {s.initialZone} с одинаковыми настройками и seed. Обычный выбор —
+            ближайшая подача, рекомендации — ожидаемый чистый доход с учётом последующего ожидания. Это
+            простая контрольная стратегия, а не обученная копия поведения водителя. Прогноз ожидания
+            использует только уже завершённые 15-минутные интервалы; при отсутствии истории берётся 5 минут.
+          </p>
+          <p>
+            Начальная зона наблюдалась в момент {s.initialZoneAt >= 0 ? '+' : ''}
+            {s.initialZoneAt} с относительно начала смены. Внутри одной зоны минимальная расчётная подача —
+            300 м. Неизвестные зоны исключаются из модельного выбора: {s.excludedZones} заказов. Геометрия на
+            схеме условная. Реакция водителя {Math.round(state.config.acceptProbability * 100)}%, получение
+            заказа {Math.round(state.config.winProbability * 100)}%, следование рекомендациям{' '}
+            {Math.round(state.config.adherence * 100)}% — допущения, а не обученные вероятности.
+          </p>
+          <p>
+            Время решения и простоя включено в час линии. Скорость подачи одинакова при оценке и движении:{' '}
+            {state.config.speedKmh} км/ч. Расходы: {state.config.costPerKm} ₽/км + {state.config.fixedPerHour}{' '}
+            ₽/час, комиссия {Math.round(state.config.commission * 100)}%. Цена пассажира фиксирована, новые
+            ставки не моделируются. После отклонения заказ повторно не предлагается. Окончание обеих симуляций
+            — точное время окончания исходной смены.
+          </p>
+          <details>
+            <summary>Объём прочитанных источников</summary>
+            {s.sources.map((source) => (
+              <p key={source.name}>
+                {source.name} · {source.sampled.toLocaleString('ru-RU')} строк
+              </p>
+            ))}
+          </details>
+        </section>
+      )}
+      <footer className="lab-footer">
+        Одна смена — одна проверка гипотезы. Меняйте seed и период, чтобы исследовать устойчивость результата.
+      </footer>
+      {settings && (
+        <Settings
+          config={state.config}
+          onClose={() => setSettings(false)}
+          onApply={(config) => {
+            dispatch({ type: 'configure', config })
+            setSettings(false)
+          }}
+        />
+      )}
+    </main>
+  )
+}

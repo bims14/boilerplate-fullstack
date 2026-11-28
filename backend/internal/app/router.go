@@ -102,8 +102,8 @@ func (a *App) Router() http.Handler {
 			r.Get("/simulation/dataset", simulation.NewHandler(simulation.DataDir()))
 			r.Post("/simulation/commands", simulation.Command)
 			experiments := simulation.NewExperimentAPI(simulation.DataDir())
-			r.Handle("/simulation/experiments/shifts", experiments)
-			r.Handle("/simulation/experiments/scenario", experiments)
+			r.Get("/simulation/experiments/shifts", experiments.ServeHTTP)
+			r.Get("/simulation/experiments/scenario", experiments.ServeHTTP)
 			r.Group(func(r chi.Router) {
 				r.Use(authn, perUser)
 				h.auth.Routes(r)

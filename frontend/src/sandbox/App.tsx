@@ -385,6 +385,9 @@ function Sandbox({ data }: { data: Dataset }) {
           <span className="brand-caption">Песочница</span>
         </a>
         <div className="header-right">
+          <a href="#experiment" className="header-button">
+            Эксперимент · 1 водитель
+          </a>
           <span className="sandbox-badge">
             <span /> Симуляция
           </span>
