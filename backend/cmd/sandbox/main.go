@@ -19,6 +19,9 @@ func main() {
 		addr = ":8080"
 	}
 	mux := http.NewServeMux()
+	experiments := simulation.NewExperimentAPI(simulation.DataDir())
+	mux.Handle("GET /api/v1/simulation/experiments/shifts", experiments)
+	mux.Handle("GET /api/v1/simulation/experiments/scenario", experiments)
 	mux.HandleFunc("GET /api/v1/simulation/dataset", simulation.NewHandler(simulation.DataDir()))
 	mux.HandleFunc("POST /api/v1/simulation/commands", simulation.Command)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
