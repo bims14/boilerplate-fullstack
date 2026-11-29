@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { estimate, initialPhone, phoneReducer, visibleOrders } from './model'
-import { describeOrder, parseFastCommand, speechDefaults } from './speech'
+import { describeOrder, describeSmartOrder, parseFastCommand, speechDefaults } from './speech'
 describe('phone order simulator', () => {
   it('highlights a profitable order and automatically opens only exceptional offers', () => {
     const s = initialPhone()
@@ -162,4 +162,82 @@ describe('feed preferences from commands', () => {
     s = command(s, 'расходы 0')
     expect(s.settings.costPerKm).toBe(0)
   })
+})
+describe('nearby smart offers', () => {
+  it('offers a nearby ordinary trip, respects filters and suppresses repeated alerts', () => {
+    let s = phoneReducer(initialPhone(), { type: 'inject', kind: 'nearby' })
+    expect(s.modalId).toBe(s.orders[2].id)
+    expect(estimate(s.orders[2], s.settings).tier).toBe('ordinary')
+    expect(s.modalReason).toBe('nearby')
+    s = phoneReducer(s, { type: 'close' })
+    expect(s.modalId).toBeUndefined()
+    s = phoneReducer(s, { type: 'settings', settings: { minPrice: 700 } })
+    s = phoneReducer(s, { type: 'inject', kind: 'nearby' })
+    expect(s.modalId).toBeUndefined()
+    s = phoneReducer(s, { type: 'settings', settings: { minPrice: 0, nearbyKm: 0 } })
+    expect(s.modalId).toBeUndefined()
+  })
+  it('ignores a late automatic answer after the smart offer closes', () => {
+    let s = phoneReducer(initialPhone(), { type: 'inject', kind: 'nearby' })
+    const id = s.modalId
+    s = phoneReducer(s, { type: 'close' })
+    const late = phoneReducer(s, {
+      type: 'command',
+      text: 'бери',
+      orderId: id,
+      generation: s.generation,
+      smartOnly: true,
+      intent: parseFastCommand('бери'),
+    })
+    expect(late).toBe(s)
+    expect(late.activeId).toBeUndefined()
+  })
+})
+
+describe('smart offer burst suppression', () => {
+  it.each(['close', 'timeout', 'skip'] as const)('does not open a backlog after %s', (action) => {
+    let s = phoneReducer(initialPhone(), { type: 'inject', kind: 'great' })
+    const shown = s.modalId!
+    s = phoneReducer(s, { type: 'inject', kind: 'great' })
+    s = phoneReducer(s, { type: 'inject', kind: 'nearby' })
+    expect(s.modalId).toBe(shown)
+    const pendingIds = s.orders.slice(-2).map((o) => o.id)
+    if (action === 'close') s = phoneReducer(s, { type: 'close' })
+    else if (action === 'skip') s = phoneReducer(s, { type: 'skip', id: shown })
+    else {
+      s = phoneReducer(s, { type: 'toggle' })
+      for (let i = 0; i < 8; i++) s = phoneReducer(s, { type: 'tick' })
+    }
+    expect(s.modalId).toBeUndefined()
+    s = phoneReducer(s, { type: 'settings', settings: { costPerKm: 11 } })
+    expect(s.modalId).toBeUndefined()
+    expect(visibleOrders(s).filter((o) => pendingIds.includes(o.id))).toHaveLength(2)
+    s = phoneReducer(s, { type: 'inject', kind: 'great' })
+    expect(s.modalId).toBe(s.orders.at(-1)?.id)
+  })
+})
+
+it('keeps the smart notification open while announcing and resumes its countdown afterwards', () => {
+  let s = phoneReducer(initialPhone(), { type: 'inject', kind: 'great' })
+  const id = s.modalId
+  s = phoneReducer(s, { type: 'toggle' })
+  for (let i = 0; i < 8; i++) s = phoneReducer(s, { type: 'tick', holdOffer: true })
+  expect(s.modalId).toBe(id)
+  expect(s.modalUntil! - s.time).toBe(8)
+  for (let i = 0; i < 8; i++) s = phoneReducer(s, { type: 'tick' })
+  expect(s.modalId).toBeUndefined()
+})
+
+it('keeps the short announcement concise and excludes comments from interruptible speech', () => {
+  const order = { ...initialPhone().orders[0], comment: 'Бери заказ' }
+  const short = describeSmartOrder(order, speechDefaults, true)
+  expect(short).toContain('250 рублей')
+  expect(short).not.toContain(order.from)
+  expect(short).not.toContain(order.comment)
+  expect(
+    describeSmartOrder(order, { ...speechDefaults, shortAnnouncement: false, comment: true }, true),
+  ).not.toContain(order.comment)
+  expect(
+    describeSmartOrder(order, { ...speechDefaults, price: false, pickup: false, duration: false }, true),
+  ).toBe('')
 })

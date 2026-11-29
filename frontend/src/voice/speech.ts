@@ -14,6 +14,12 @@ export interface SpeechSettings {
   quietTrip: boolean
   frequency: 'normal' | 'rare'
   provider: 'routerai' | 'browser'
+  listeningMode: 'button' | 'smart'
+  rate: number
+  bargeIn: boolean
+  duckSpeech: boolean
+  shortAnnouncement: boolean
+  echoCancellation: boolean
 }
 export const speechDefaults: SpeechSettings = {
   enabled: false,
@@ -30,6 +36,15 @@ export const speechDefaults: SpeechSettings = {
   quietTrip: true,
   frequency: 'normal',
   provider: 'routerai',
+  listeningMode: 'button',
+  rate: 1,
+  bargeIn: true,
+  duckSpeech: true,
+  shortAnnouncement: true,
+  echoCancellation: true,
+}
+export function speechRate(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(2, Math.max(0.75, value)) : 1
 }
 export function loadSpeechSettings(): SpeechSettings {
   try {
@@ -39,10 +54,18 @@ export function loadSpeechSettings(): SpeechSettings {
       if (
         typeof raw[k] === typeof s[k] &&
         (typeof raw[k] === 'boolean' ||
-          ['brief', 'full', 'normal', 'rare', 'routerai', 'browser'].includes(raw[k]))
+          (
+            {
+              mode: ['brief', 'full'],
+              frequency: ['normal', 'rare'],
+              provider: ['routerai', 'browser'],
+              listeningMode: ['button', 'smart'],
+            } as Record<string, string[]>
+          )[k]?.includes(raw[k]))
       )
         (s as unknown as Record<string, unknown>)[k] = raw[k]
     }
+    s.rate = speechRate(raw.rate)
     return s
   } catch {
     return { ...speechDefaults }
@@ -59,6 +82,14 @@ export function describeOrder(o: PhoneOrder, s: SpeechSettings): string {
   if (s.payment) pieces.push('Оплата переводом.')
   if (s.comment && o.comment) pieces.push(o.comment)
   return pieces.join(' ')
+}
+export function describeSmartOrder(o: PhoneOrder, s: SpeechSettings, nearby: boolean): string {
+  if (!s.shortAnnouncement) return describeOrder(o, { ...s, comment: s.bargeIn ? false : s.comment })
+  const pieces: string[] = []
+  if (s.price) pieces.push(`${o.price} рублей.`)
+  if (s.pickup) pieces.push(`Подача ${o.pickupKm} километра, ${o.pickupMin} минуты.`)
+  if (s.duration) pieces.push(`Поездка ${o.tripMin} минут.`)
+  return pieces.length ? `${nearby ? 'Заказ рядом.' : 'Выгодный заказ.'} ${pieces.join(' ')}` : ''
 }
 export function canAnnounce(s: SpeechSettings, state: PhoneState) {
   return s.enabled && !(s.quietTrip && state.phase === 'trip')
@@ -138,6 +169,11 @@ export function parseFastCommand(text: string): PhoneCommandIntent {
     result = { kind: '', price: 0, pickup_m: 0 }
   const exact: Record<string, string> = {
     бери: 'accept',
+    'бери заказ': 'accept',
+    'принимай заказ': 'accept',
+    'прими заказ': 'accept',
+    принимаю: 'accept',
+    'принимаю заказ': 'accept',
     беру: 'accept',
     прими: 'accept',
     принимай: 'accept',

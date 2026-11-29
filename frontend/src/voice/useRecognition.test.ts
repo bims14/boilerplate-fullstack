@@ -55,3 +55,44 @@ it('reports denied microphone access and prevents late results from acting', () 
   expect(latest().onresult).toBeNull()
   expect(callback).not.toHaveBeenCalled()
 })
+it('uses an echo-cancelled microphone track and releases it on stop', async () => {
+  vi.stubGlobal('SpeechRecognition', FakeRecognition)
+  const track = { kind: 'audio', readyState: 'live', stop: vi.fn() }
+  const getUserMedia = vi.fn(async () => ({ getAudioTracks: () => [track], getTracks: () => [track] }))
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } })
+  const { result } = renderHook(() => useRecognition())
+  const interim = vi.fn()
+  await act(async () =>
+    result.current.start(vi.fn(), { onEnd: vi.fn(), onInterim: interim, processedInput: true }),
+  )
+  expect(getUserMedia).toHaveBeenCalledWith({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  })
+  expect(latest().start).toHaveBeenCalledWith(track)
+  act(() => latest().onresult?.({ resultIndex: 0, results: [{ isFinal: false, 0: { transcript: 'бери' } }] }))
+  expect(interim).toHaveBeenCalledWith('бери')
+  act(() => result.current.stop())
+  expect(track.stop).toHaveBeenCalledOnce()
+})
+it('releases a late microphone permission result after the notification closes', async () => {
+  vi.stubGlobal('SpeechRecognition', FakeRecognition)
+  const track = { stop: vi.fn() }
+  const media = { getTracks: () => [track], getAudioTracks: () => [track] }
+  let grant!: (value: typeof media) => void
+  vi.stubGlobal('navigator', {
+    mediaDevices: {
+      getUserMedia: vi.fn(
+        () =>
+          new Promise<typeof media>((resolve) => {
+            grant = resolve
+          }),
+      ),
+    },
+  })
+  const { result } = renderHook(() => useRecognition())
+  act(() => result.current.start(vi.fn(), { onEnd: vi.fn(), processedInput: true }))
+  act(() => result.current.stop())
+  await act(async () => grant(media))
+  expect(track.stop).toHaveBeenCalledOnce()
+  expect(latest().start).not.toHaveBeenCalled()
+})

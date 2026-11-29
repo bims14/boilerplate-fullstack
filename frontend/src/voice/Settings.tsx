@@ -1,5 +1,57 @@
 import { ChevronLeft, Play, Volume2 } from 'lucide-react'
 import type { SpeechSettings } from './speech'
+export function SpeechSpeed({ rate, onChange }: { rate: number; onChange: (rate: number) => void }) {
+  return (
+    <label className="speech-select">
+      Скорость озвучки
+      <select value={rate} onChange={(e) => onChange(Number(e.target.value))}>
+        {[0.75, 1, 1.25, 1.5, 1.75, 2].map((value) => (
+          <option key={value} value={value}>
+            {value === 1 ? '1× · обычная' : `${value}×`}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+export function SmartNotificationControls({
+  settings: s,
+  onChange,
+}: {
+  settings: SpeechSettings
+  onChange: (s: SpeechSettings) => void
+}) {
+  return (
+    <div>
+      {(
+        [
+          ['bargeIn', 'Перебивать объявление голосом'],
+          ['duckSpeech', 'Приглушать озвучку при речи'],
+          ['shortAnnouncement', 'Короткое объявление'],
+          ['echoCancellation', 'Эхоподавление микрофона'],
+        ] as const
+      ).map(([key, title]) => (
+        <label className="speech-toggle" key={key}>
+          <span>
+            <strong>{title}</strong>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={s[key]}
+            disabled={(key === 'duckSpeech' || key === 'echoCancellation') && !s.bargeIn}
+            onChange={() => onChange({ ...s, [key]: !s[key] })}
+          />
+        </label>
+      ))}
+      <p className="voice-hint">
+        Коротко: цена, подача и время, если включены. В режиме перебивания комментарий не озвучивается. При
+        распознавании речи MP3 приглушается, браузерный голос приостанавливается. Для динамика включите
+        эхоподавление; результат зависит от браузера и устройства. С гарнитурой его можно отключить.
+      </p>
+    </div>
+  )
+}
 export function VoiceSettings({
   settings: s,
   onChange,
@@ -44,7 +96,7 @@ export function VoiceSettings({
           <p>Настройте, что слышит водитель перед выбором заказа.</p>
         </div>
         <a href="#voice" className="secondary">
-          <ChevronLeft size={16} />К голосовому тесту
+          <ChevronLeft size={16} />К смарт-уведомлениям
         </a>
       </div>
       <div className="voice-settings-layout">
@@ -73,6 +125,20 @@ export function VoiceSettings({
               />
             </label>
           ))}
+          <label className="speech-select">
+            Режим микрофона
+            <select
+              value={s.listeningMode}
+              onChange={(e) =>
+                onChange({ ...s, listeningMode: e.target.value as SpeechSettings['listeningMode'] })
+              }
+            >
+              <option value="button">По кнопке</option>
+              <option value="smart">Смарт-уведомления · ответ голосом</option>
+            </select>
+          </label>
+          <SmartNotificationControls settings={s} onChange={onChange} />
+          <SpeechSpeed rate={s.rate} onChange={(rate) => onChange({ ...s, rate })} />
           <h3>Как говорить</h3>
           <div className="speech-segments">
             {(['brief', 'full'] as const).map((mode) => (
@@ -165,8 +231,11 @@ export function VoiceSettings({
           <article className="panel">
             <h2>Явное управление микрофоном</h2>
             <p>
-              Включение помощника не включает микрофон. Запись начинается только по кнопке на странице теста;
-              браузер может запросить разрешение. Распознавание может использовать сервис браузера.
+              По умолчанию запись начинается по кнопке. Во втором режиме микрофон включается только для
+              открытого смарт-уведомления и выключается при его закрытии, принятии или через 15 секунд
+              реального времени. Обычное открытие карточки не включает запись. При включённом перебивании
+              можно ответить во время объявления; при выключенном микрофон ждёт окончания озвучки. Браузер
+              запросит доступ при первом использовании; распознавание может использовать сервис браузера.
             </p>
           </article>
           <article className="panel">

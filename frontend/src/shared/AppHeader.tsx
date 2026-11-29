@@ -5,7 +5,7 @@ export function AppHeader({ page }: { page: Page }) {
   const links = [
     { id: 'experiment', name: 'Эксперимент', icon: FlaskConical },
     { id: 'sandbox', name: 'Песочница города', icon: MapPinned },
-    { id: 'voice', name: 'Голосовой тест', icon: Mic },
+    { id: 'voice', name: 'Смарт-уведомления', icon: Mic },
   ] as const
   return (
     <header className="shared-header">

@@ -136,9 +136,14 @@ function OfferDialog({
           <div>
             <span>
               <Sparkles size={13} />
-              {score.tier === 'great' ? 'Очень выгодный заказ' : 'Предложение заказа'}
+              {score.tier === 'great'
+                ? 'Очень выгодный заказ'
+                : state.modalReason === 'nearby'
+                  ? 'Заказ рядом с вами'
+                  : 'Предложение заказа'}
             </span>
             <h2 id="phone-offer-title">Заказ #{order.id}</h2>
+            {state.modalUntil !== undefined && <small>Смарт-уведомление</small>}
           </div>
           <button aria-label="Закрыть предложение" onClick={() => dispatch({ type: 'close' })}>
             <X size={18} />

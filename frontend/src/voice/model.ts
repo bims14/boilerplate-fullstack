@@ -22,6 +22,7 @@ export interface PhoneSettings {
   commission: number
   minPrice: number
   maxPickup: number
+  nearbyKm: number
 }
 export interface PhoneCommandIntent extends CommandIntent {
   settings?: Partial<PhoneSettings>
@@ -56,6 +57,7 @@ export interface PhoneState {
   orders: PhoneOrder[]
   modalId?: string
   modalUntil?: number
+  modalReason?: 'profitable' | 'nearby'
   focusId?: string
   activeId?: string
   phase: 'idle' | 'pickup' | 'trip'
@@ -74,6 +76,7 @@ export const defaultSettings: PhoneSettings = {
   commission: 0,
   minPrice: 0,
   maxPickup: 0,
+  nearbyKm: 0.5,
 }
 const templates: Omit<PhoneOrder, 'id' | 'born' | 'expires' | 'status'>[] = [
   {
@@ -102,8 +105,8 @@ const templates: Omit<PhoneOrder, 'id' | 'born' | 'expires' | 'status'>[] = [
     from: 'Сумская улица, 6',
     to: 'Варшавское шоссе, 125',
     price: 330,
-    pickupKm: 1.2,
-    pickupMin: 5,
+    pickupKm: 0.3,
+    pickupMin: 2,
     tripKm: 2.4,
     tripMin: 12,
     customer: 'Анна',
@@ -148,9 +151,14 @@ function log(s: PhoneState, kind: PhoneLog['kind'], text: string, orderId?: stri
   s.logs.unshift({ id: ++s.sequence, at: s.time, kind, text, orderId })
   s.logs = s.logs.slice(0, 100)
 }
-function add(s: PhoneState, kind: 'next' | 'great') {
+function add(s: PhoneState, kind: 'next' | 'great' | 'nearby') {
   const count = s.orders.length,
-    template = kind === 'great' ? great : templates[count % templates.length]
+    template =
+      kind === 'great'
+        ? great
+        : kind === 'nearby'
+          ? { ...templates[0], pickupKm: 0.3, pickupMin: 2 }
+          : templates[count % templates.length]
   const o: PhoneOrder = {
     ...template,
     id: `${s.generation + 1}-${1001 + count}`,
@@ -161,22 +169,46 @@ function add(s: PhoneState, kind: 'next' | 'great') {
   s.orders.push(o)
   log(s, 'incoming', `Новый заказ #${o.id} · ${o.price} ₽`, o.id)
 }
-function reconcile(s: PhoneState) {
+function reconcile(s: PhoneState, allowOffer: boolean) {
   if (s.modalId) {
     const o = s.orders.find((o) => o.id === s.modalId)
-    if (!o || o.status !== 'feed' || !estimate(o, s.settings).fits || s.time >= (s.modalUntil ?? Infinity)) {
+    if (
+      !o ||
+      o.status !== 'feed' ||
+      !estimate(o, s.settings).fits ||
+      s.time >= (s.modalUntil ?? Infinity) ||
+      (s.modalUntil !== undefined &&
+        estimate(o, s.settings).tier !== 'great' &&
+        !(s.settings.nearbyKm > 0 && o.pickupKm <= s.settings.nearbyKm))
+    ) {
       s.modalId = undefined
       s.modalUntil = undefined
     }
   }
   if (!visibleOrders(s).some((o) => o.id === s.focusId)) s.focusId = visibleOrders(s)[0]?.id
-  if (!s.modalId && !s.activeId) {
-    const best = s.orders
-      .filter(
-        (o) => o.status === 'feed' && !s.alerted.includes(o.id) && estimate(o, s.settings).tier === 'great',
-      )
-      .sort((a, b) => estimate(b, s.settings).rate - estimate(a, s.settings).rate)[0]
+  {
+    const candidates = s.orders.filter(
+      (o) =>
+        o.status === 'feed' &&
+        o.expires > s.time &&
+        !s.alerted.includes(o.id) &&
+        estimate(o, s.settings).fits &&
+        (estimate(o, s.settings).tier === 'great' ||
+          (s.settings.nearbyKm > 0 && o.pickupKm <= s.settings.nearbyKm)),
+    )
+    // Offers arriving while the driver is deciding stay in the feed; never queue dialogs.
+    if (!allowOffer || s.modalId || s.activeId) {
+      s.alerted.push(...candidates.map((o) => o.id))
+      return
+    }
+    const best = candidates.sort(
+      (a, b) =>
+        Number(estimate(b, s.settings).tier === 'great') - Number(estimate(a, s.settings).tier === 'great') ||
+        a.pickupKm - b.pickupKm ||
+        estimate(b, s.settings).rate - estimate(a, s.settings).rate,
+    )[0]
     if (best) {
+      s.modalReason = estimate(best, s.settings).tier === 'great' ? 'profitable' : 'nearby'
       s.modalId = best.id
       s.focusId = best.id
       s.modalUntil = s.time + 8
@@ -184,7 +216,7 @@ function reconcile(s: PhoneState) {
       log(
         s,
         'assistant',
-        `Очень выгодный заказ #${best.id}: ${estimate(best, s.settings).rate} ₽/ч. Подача ${best.pickupMin} мин.`,
+        `${s.modalReason === 'profitable' ? 'Очень выгодный заказ' : 'Заказ рядом'} #${best.id}: ${estimate(best, s.settings).rate} ₽/ч. Подача ${best.pickupMin} мин.`,
         best.id,
       )
     }
@@ -213,17 +245,24 @@ export function initialPhone(generation = 0): PhoneState {
 }
 export type PhoneAction =
   | { type: 'toggle' }
-  | { type: 'tick' }
-  | { type: 'inject'; kind: 'next' | 'great' }
+  | { type: 'tick'; holdOffer?: boolean }
+  | { type: 'inject'; kind: 'next' | 'great' | 'nearby' }
   | { type: 'select'; id: string }
-  | { type: 'close' }
+  | { type: 'close'; id?: string; generation?: number }
   | { type: 'accept' | 'skip'; id: string }
   | { type: 'bid'; id: string; price: number }
   | { type: 'complete' }
   | { type: 'reset' }
   | { type: 'settings'; settings: Partial<PhoneSettings> }
   | { type: 'tab'; tab: PhoneState['tab'] }
-  | { type: 'command'; text: string; orderId?: string; generation: number; intent: PhoneCommandIntent }
+  | {
+      type: 'command'
+      text: string
+      orderId?: string
+      generation: number
+      intent: PhoneCommandIntent
+      smartOnly?: boolean
+    }
 function act(s: PhoneState, id: string | undefined, kind: 'accept' | 'skip' | 'bid', price = 0): string {
   const o = s.orders.find((o) => o.id === id)
   if (!o || o.status !== 'feed' || o.expires <= s.time || !estimate(o, s.settings).fits)
@@ -268,6 +307,13 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
   if (a.type === 'reset') return initialPhone(state.generation + 1)
   if (a.type === 'tick' && !state.running) return state
   if (a.type === 'command' && a.generation !== state.generation) return state
+  if (a.type === 'command' && a.smartOnly && (state.modalId !== a.orderId || state.modalUntil === undefined))
+    return state
+  if (
+    a.type === 'close' &&
+    ((a.id && a.id !== state.modalId) || (a.generation !== undefined && a.generation !== state.generation))
+  )
+    return state
   const s = structuredClone(state)
   if (a.type === 'toggle') s.running = !s.running
   if (a.type === 'tab') s.tab = a.tab
@@ -279,6 +325,7 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
       s.focusId = o.id
       s.modalId = o.id
       s.modalUntil = undefined
+      s.modalReason = undefined
       if (!s.alerted.includes(o.id)) s.alerted.push(o.id)
     }
   }
@@ -290,6 +337,7 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
     log(s, 'action', act(s, a.id, a.type, a.type === 'bid' ? a.price : 0), a.id)
   if (a.type === 'complete') finish(s)
   if (a.type === 'tick') {
+    if (a.holdOffer && s.modalUntil !== undefined) s.modalUntil++
     s.time++
     for (const o of s.orders) if (o.status === 'feed' && o.expires <= s.time) o.status = 'expired'
     if (s.activeId && s.time >= s.until) {
@@ -335,6 +383,6 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
           : 'Этот заказ уже недоступен. Выберите заказ в ленте.'
     log(s, 'assistant', response, a.orderId)
   }
-  reconcile(s)
+  reconcile(s, !state.modalId && !state.activeId)
   return s
 }
