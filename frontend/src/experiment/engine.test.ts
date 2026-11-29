@@ -91,7 +91,7 @@ describe('one-driver paired experiment', () => {
     expect(taken.baseline.metrics.accepted).toBe(1)
     expect(taken.smart.metrics.accepted).toBe(1)
   })
-  it('ranks the three nearest eligible orders by fare per minute', () => {
+  it('ranks the three nearest eligible orders by fare per hour', () => {
     const example: Scenario = {
       ...scenario,
       zones: ['1', '2', '3', '4'],
@@ -114,7 +114,7 @@ describe('one-driver paired experiment', () => {
     expect(e.smart.current).toBe('best-nearby')
     expect(e.smart.availableOptions).toBe(4)
     expect(e.smart.alternatives.map(({ orderId }) => orderId)).toEqual(['best-nearby', 'third', 'near'])
-    expect(e.smart.alternatives[0].grossPerMinute).toBeCloseTo((350 * 60) / (550 + 144))
+    expect(e.smart.alternatives[0].grossPerHour).toBeCloseTo((350 * 3600) / (550 + 144))
     const filtered = run(500)
     expect(filtered.smart.alternatives.map(({ orderId }) => orderId)).toEqual(['far'])
     expect(filtered.baseline.current).toBe('near')

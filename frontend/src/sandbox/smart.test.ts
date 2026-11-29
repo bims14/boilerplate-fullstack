@@ -114,7 +114,7 @@ describe('jora smart offers', () => {
     const savedIds = feed.map(({ order }) => order.id)
     const shortlist = shortlistOffers(feed, scenario.offerPolicy)
     expect(shortlist.map(({ order }) => order.id)).toEqual(['better-rate', 'closest', 'third-nearest'])
-    expect(shortlist[0].perMinute).toBeCloseTo(350 * 60 / (900 + 288))
+    expect(shortlist[0].perHour).toBeCloseTo((350 * 3600) / (900 + 288))
     expect(feed.map(({ order }) => order.id)).toEqual(savedIds)
     expect(feed).toHaveLength(5)
   })

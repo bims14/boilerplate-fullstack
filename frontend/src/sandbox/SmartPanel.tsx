@@ -37,9 +37,7 @@ function OfferRow({
         <strong>
           #{order.id} · {order.price.toLocaleString('ru-RU')} ₽
         </strong>
-        <span>
-          {details ? `${decimals.format(details.perMinute)} ₽/мин` : `${card.rate.toLocaleString('ru-RU')} ₽/ч`}
-        </span>
+        <span>{card.rate.toLocaleString('ru-RU')} ₽/ч</span>
       </div>
       <p>
         Зона {order.from} → {order.to} · {decimals.format(card.pickup / 1000)} км до подачи
@@ -219,7 +217,8 @@ export function SmartPanel({
                   <section aria-label="Рекомендуемые заказы">
                     <h3 className="smart-shortlist-title">Рекомендуемые заказы</h3>
                     <p className="smart-caption">
-                      Три ближайшие подачи по вашим фильтрам. Выше заказ с большей выручкой за минуту подачи и поездки.
+                      Три ближайшие подачи по вашим фильтрам. Выше заказ с большей расчётной выручкой за час с учётом
+                      подачи и поездки.
                     </p>
                     {shortlist.map((card) => renderOffer(card, card))}
                   </section>

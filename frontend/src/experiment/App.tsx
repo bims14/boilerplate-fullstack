@@ -37,7 +37,6 @@ const phaseLabels = {
   pickup: 'Подача',
   trip: 'Поездка',
 }
-const ratePerMinute = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
 const apiBase = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 async function getJSON<T>(path: string, signal: AbortSignal): Promise<T> {
   const r = await fetch(apiBase + path, { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) })
@@ -530,7 +529,7 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
       baseline: state.baseline,
       smart: state.smart,
       samples: state.samples,
-      recommendationPolicy: 'Three closest eligible orders, ranked by gross fare per minute of pickup and trip',
+      recommendationPolicy: 'Three closest eligible orders, ranked by gross fare per hour including pickup and trip',
       assumptions:
         'Fixed historical market; manually configured response/win probabilities; no counterfactual price bidding; conditional estimates, not causal effects',
     }
@@ -762,7 +761,7 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
           <div className="lab-section-heading">
             <div>
               <h2>Подборка к последнему решению</h2>
-              <p>До трёх ближайших заказов по условиям. Выше заказ с большей расчётной выручкой за минуту.</p>
+              <p>До трёх ближайших заказов по условиям. Выше заказ с большей расчётной выручкой за час.</p>
             </div>
           </div>
           {state.smart.availableOptions > 0 && (
@@ -777,7 +776,7 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
                   <span>
                     {i === 0 ? 'Лучший по оценке' : 'Альтернатива'} · #{card.orderId}
                   </span>
-                  <strong>{ratePerMinute.format(card.grossPerMinute)} ₽/мин</strong>
+                  <strong>{money(card.grossPerHour)} ₽/ч</strong>
                 </div>
                 <p>{card.reason}</p>
               </div>

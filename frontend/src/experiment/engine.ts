@@ -98,7 +98,7 @@ export interface Choice {
   pickup: number
   tripSeconds: number
   price: number
-  grossPerMinute: number
+  grossPerHour: number
   net: number
   rate: number
   nextWait: number
@@ -221,7 +221,7 @@ export function expectedWait(s: Scenario, zone: string, time: number): number {
     drivers = past.reduce((n, x) => n + x.drivers, 0)
   return Math.round(Math.max(60, Math.min(1800, (900 * Math.max(1, drivers)) / Math.max(1, orders))))
 }
-const rateFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
+const detailFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
 
 function revenuePolicy(c: Config) {
   return { pickupSpeedKmh: c.speedKmh, minimumSeconds: 60 }
@@ -233,20 +233,20 @@ export function choices(s: Scenario, w: World, c: Config, time: number): Choice[
     .filter((o) => available(o, time, w) && s.zones.includes(o.from) && s.zones.includes(o.to))
     .map((o) => {
       const pickup = pickupKm(s, w.zone, o.from)
-      const { pickupSeconds, perMinute: grossPerMinute } = offerRevenue(o.price, pickup * 1000, o.duration, policy)
+      const { pickupSeconds, perHour: grossPerHour } = offerRevenue(o.price, pickup * 1000, o.duration, policy)
       const nextWait = expectedWait(s, o.to, time)
       const net = o.price * (1 - c.commission) - (pickup + o.distance) * c.costPerKm
       const seconds =
         5 + c.winProbability * (pickupSeconds + o.duration + nextWait) + (1 - c.winProbability) * 15
       const rate =
         ((c.winProbability * net - (c.fixedPerHour * seconds) / 3600) / Math.max(60, seconds)) * 3600
-      const reason = `${rateFormatter.format(o.price)} ₽ · подача ${rateFormatter.format(pickupSeconds / 60)} мин (${rateFormatter.format(pickup)} км) · поездка ${rateFormatter.format(o.duration / 60)} мин`
+      const reason = `${detailFormatter.format(o.price)} ₽ · подача ${detailFormatter.format(pickupSeconds / 60)} мин (${detailFormatter.format(pickup)} км) · поездка ${detailFormatter.format(o.duration / 60)} мин`
       return {
         orderId: o.id,
         pickup,
         tripSeconds: o.duration,
         price: o.price,
-        grossPerMinute,
+        grossPerHour,
         net,
         rate,
         nextWait,
@@ -360,7 +360,7 @@ function simulateSecond(s: Scenario, w: World, c: Config, time: number) {
     time,
     'offer',
     selected.orderId,
-    `${w.strategy === 'smart' && follows ? 'Рекомендация' : 'Обычный выбор'} · ${rateFormatter.format(selected.grossPerMinute)} ₽/мин`,
+    `${w.strategy === 'smart' && follows ? 'Рекомендация' : 'Обычный выбор'} · ${Math.round(selected.grossPerHour).toLocaleString('ru-RU')} ₽/ч`,
     selected.reason,
   )
 }

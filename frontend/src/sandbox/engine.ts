@@ -140,7 +140,7 @@ export function offerRevenue(
 ) {
   const pickupSeconds = (pickupM * 3.6) / policy.pickupSpeedKmh
   const cycleSeconds = Math.max(policy.minimumSeconds, pickupSeconds + tripSeconds)
-  return { pickupSeconds, cycleSeconds, perMinute: (price * 60) / cycleSeconds }
+  return { pickupSeconds, cycleSeconds, perHour: (price * 3600) / cycleSeconds }
 }
 
 export function shortlistOffers<T extends Pick<OfferCard, 'fits' | 'pickup'> & {
@@ -156,7 +156,7 @@ export function shortlistOffers<T extends Pick<OfferCard, 'fits' | 'pickup'> & {
       ...card,
       ...offerRevenue(card.order.price, card.pickup, card.order.duration, policy),
     }))
-    .filter((card) => Number.isFinite(card.perMinute) && card.perMinute > 0)
+    .filter((card) => Number.isFinite(card.perHour) && card.perHour > 0)
   const candidates =
     pool === 'nearby'
       ? scored.sort((a, b) => a.pickup - b.pickup || a.order.id.localeCompare(b.order.id)).slice(0, 3)
@@ -164,7 +164,7 @@ export function shortlistOffers<T extends Pick<OfferCard, 'fits' | 'pickup'> & {
   return candidates
     .sort(
       (a, b) =>
-        b.perMinute - a.perMinute ||
+        b.perHour - a.perHour ||
         a.pickup - b.pickup ||
         b.order.price - a.order.price ||
         a.order.id.localeCompare(b.order.id),
@@ -176,8 +176,8 @@ export function shortlistOffers<T extends Pick<OfferCard, 'fits' | 'pickup'> & {
 export function assessOffer(data: Dataset, d: Driver, order: Order): OfferCard {
   const policy = data.offerPolicy
   const pickup = Math.round(distance(data, d.zone, order.from) * 1000)
-  const { cycleSeconds } = offerRevenue(order.price, pickup, order.duration, policy)
-  const rate = Math.floor((order.price * 3600) / cycleSeconds)
+  const { perHour } = offerRevenue(order.price, pickup, order.duration, policy)
+  const rate = Math.floor(perHour)
   const bid = Math.max(
     order.price,
     Math.min(order.recommended ?? order.price, Math.round(order.price * (1 + policy.maxBidIncrease))),
