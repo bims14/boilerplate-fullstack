@@ -91,6 +91,34 @@ describe('one-driver paired experiment', () => {
     expect(taken.baseline.metrics.accepted).toBe(1)
     expect(taken.smart.metrics.accepted).toBe(1)
   })
+  it('ranks the three nearest eligible orders by fare per minute', () => {
+    const example: Scenario = {
+      ...scenario,
+      zones: ['1', '2', '3', '4'],
+      distances: { '1:1': 0, '1:2': 1, '1:3': 2, '1:4': 4 },
+      orders: [
+        { id: 'near', at: 1, from: '1', to: '1', distance: 3, duration: 1200, price: 240 },
+        { id: 'best-nearby', at: 1, from: '2', to: '1', distance: 3, duration: 550, price: 350 },
+        { id: 'third', at: 1, from: '3', to: '1', distance: 3, duration: 700, price: 300 },
+        { id: 'far', at: 1, from: '4', to: '1', distance: 3, duration: 60, price: 1500 },
+      ],
+    }
+    const run = (minPrice: number) =>
+      advanceExperiment(
+        { ...createExperiment(example, { ...config, minPrice }), running: true },
+        example,
+        15,
+      )
+    const e = run(0)
+    expect(e.baseline.current).toBe('near')
+    expect(e.smart.current).toBe('best-nearby')
+    expect(e.smart.availableOptions).toBe(4)
+    expect(e.smart.alternatives.map(({ orderId }) => orderId)).toEqual(['best-nearby', 'third', 'near'])
+    expect(e.smart.alternatives[0].grossPerMinute).toBeCloseTo((350 * 60) / (550 + 144))
+    const filtered = run(500)
+    expect(filtered.smart.alternatives.map(({ orderId }) => orderId)).toEqual(['far'])
+    expect(filtered.baseline.current).toBe('near')
+  })
   it('lets competitors take a recommended order before the driver responds', () => {
     const s = { ...scenario, orders: [{ ...scenario.orders[0], competitorAt: 16 }] }
     const e = advanceExperiment({ ...createExperiment(s, config), running: true }, s, 30)

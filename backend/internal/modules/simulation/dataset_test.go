@@ -28,6 +28,44 @@ func fixture(t *testing.T) string {
 	}
 	return dir
 }
+func TestFindDataDirFallsBackFromPartialFolderToSibling(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "boilerplate-fullstack")
+	backend := filepath.Join(repo, "backend")
+	partial := filepath.Join(backend, "data", "drivee_test_data")
+	sibling := filepath.Join(root, "drivee_case_data", "data")
+	for _, dir := range []string{partial, sibling} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(partial, "orders.csv"), []byte("order_id\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(fixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if err := os.WriteFile(filepath.Join(sibling, file.Name()), []byte("fixture\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, cwd := range []string{repo, backend} {
+		if got := findDataDir(cwd); got != sibling {
+			t.Errorf("from %s: got %s, want %s", cwd, got, sibling)
+		}
+	}
+}
+
+func TestDataDirHonorsExplicitPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SIMULATION_DATA_DIR", dir)
+	if got := DataDir(); got != dir {
+		t.Fatalf("got %s, want %s", got, dir)
+	}
+}
+
 func TestLoadBoundedWindowAndContext(t *testing.T) {
 	d, err := Load(fixture(t))
 	if err != nil {

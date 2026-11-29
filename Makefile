@@ -30,7 +30,7 @@ worker: ## Run the queue worker on the host
 	$(MAKE) -C backend worker
 
 frontend: ## Run the Vite dev server (API address from VITE_API_URL)
-	cd frontend && npm install && npm run dev
+	cd frontend && npm ci && npm run dev
 
 test: ## Backend unit tests + frontend tests
 	$(MAKE) -C backend test
@@ -73,4 +73,4 @@ clean: ## Stop everything and delete volumes
 
 .PHONY: sandbox
 sandbox: ## Run the CSV sandbox API without Postgres or Redis (frontend: npm run dev)
-	cd backend && HTTP_ADDR=127.0.0.1:18080 go run ./cmd/sandbox
+	cd backend && HTTP_ADDR="$${HTTP_ADDR:-127.0.0.1:18080}" go run ./cmd/sandbox

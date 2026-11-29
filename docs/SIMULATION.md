@@ -6,7 +6,7 @@
 
 ## Запуск без базы данных
 
-Из корня репозитория, в двух терминалах:
+Для локального запуска нужны Go версии из `backend/go.mod` и Node.js 24 (не ниже 24.15). Команды выполняются в двух терминалах.
 
 ```sh
 make sandbox
@@ -46,7 +46,15 @@ API: `GET /api/v1/simulation/dataset`. Доступен и в основном �
 
 ## Данные и модель
 
-Все семь исходных CSV должны лежать в `backend/data/drivee_test_data/`. Они игнорируются Git. В Docker каталог монтируется read-only в `/data/drivee_test_data`; гигабайты CSV не копируются в образ.
+На хосте API ищет семь CSV в `backend/data/drivee_test_data/` и в соседней с репозиторием папке `drivee_case_data/data/`. Путь можно задать явно через `SIMULATION_DATA_DIR`. При запуске через `make sandbox` относительный путь считается от `backend/`.
+
+Для Docker путь к CSV на хосте задаётся отдельно переменной `SIMULATION_DATA_HOST_DIR` в корневом `.env`. По умолчанию используется `./backend/data/drivee_test_data`. Для папки рядом с репозиторием подходит следующий путь.
+
+```dotenv
+SIMULATION_DATA_HOST_DIR=../drivee_case_data/data
+```
+
+В контейнере каталог доступен по пути `/data/drivee_test_data` только для чтения. CSV игнорируются Git и не копируются в образ.
 
 | Файл | Использование | Ограничение чтения |
 | --- | --- | ---: |

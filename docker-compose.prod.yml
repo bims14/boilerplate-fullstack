@@ -32,7 +32,10 @@ x-backend: &backend
     - uploads:/data/uploads
     - ./mcp.json:/app/mcp.json:ro
     - ./agent.json:/app/agent.json:ro
-    - ./backend/data/drivee_test_data:/data/drivee_test_data:ro
+    - type: bind
+      source: ${SIMULATION_DATA_HOST_DIR:-./backend/data/drivee_test_data}
+      target: /data/drivee_test_data
+      read_only: true
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }

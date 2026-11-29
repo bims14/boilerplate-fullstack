@@ -1,3 +1,5 @@
+import { offerRevenue, shortlistOffers } from '../sandbox/engine.ts'
+
 export interface Shift {
   id: string
   driver: string
@@ -94,6 +96,9 @@ export interface RunEvent {
 export interface Choice {
   orderId: string
   pickup: number
+  tripSeconds: number
+  price: number
+  grossPerMinute: number
   net: number
   rate: number
   nextWait: number
@@ -112,6 +117,7 @@ export interface World {
   metrics: Metrics
   events: RunEvent[]
   alternatives: Choice[]
+  availableOptions: number
 }
 export interface History {
   zone: string
@@ -165,6 +171,7 @@ export function createExperiment(
     metrics: freshMetrics(),
     events: [],
     alternatives: [],
+    availableOptions: 0,
   })
   return {
     time: 0,
@@ -214,20 +221,37 @@ export function expectedWait(s: Scenario, zone: string, time: number): number {
     drivers = past.reduce((n, x) => n + x.drivers, 0)
   return Math.round(Math.max(60, Math.min(1800, (900 * Math.max(1, drivers)) / Math.max(1, orders))))
 }
+const rateFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
+
+function revenuePolicy(c: Config) {
+  return { pickupSpeedKmh: c.speedKmh, minimumSeconds: 60 }
+}
+
 export function choices(s: Scenario, w: World, c: Config, time: number): Choice[] {
+  const policy = revenuePolicy(c)
   return s.orders
     .filter((o) => available(o, time, w) && s.zones.includes(o.from) && s.zones.includes(o.to))
     .map((o) => {
-      const pickup = pickupKm(s, w.zone, o.from),
-        pickupSeconds = (pickup / c.speedKmh) * 3600,
-        nextWait = expectedWait(s, o.to, time)
+      const pickup = pickupKm(s, w.zone, o.from)
+      const { pickupSeconds, perMinute: grossPerMinute } = offerRevenue(o.price, pickup * 1000, o.duration, policy)
+      const nextWait = expectedWait(s, o.to, time)
       const net = o.price * (1 - c.commission) - (pickup + o.distance) * c.costPerKm
       const seconds =
         5 + c.winProbability * (pickupSeconds + o.duration + nextWait) + (1 - c.winProbability) * 15
       const rate =
         ((c.winProbability * net - (c.fixedPerHour * seconds) / 3600) / Math.max(60, seconds)) * 3600
-      const reason = `Подача ${pickup.toFixed(1)} км · после комиссии и пробега ${Math.round(net)} ₽ · ожидание в зоне ${o.to}: ${Math.round(nextWait / 60)} мин${s.demand.some((slot) => slot.zone === o.to && slot.at + 900 <= time) ? ' по прошлым интервалам' : ' — допущение'}`
-      return { orderId: o.id, pickup, net, rate, nextWait, reason }
+      const reason = `${rateFormatter.format(o.price)} ₽ · подача ${rateFormatter.format(pickupSeconds / 60)} мин (${rateFormatter.format(pickup)} км) · поездка ${rateFormatter.format(o.duration / 60)} мин`
+      return {
+        orderId: o.id,
+        pickup,
+        tripSeconds: o.duration,
+        price: o.price,
+        grossPerMinute,
+        net,
+        rate,
+        nextWait,
+        reason,
+      }
     })
     .filter((card) => Number.isFinite(card.pickup) && card.pickup <= c.radius)
 }
@@ -308,15 +332,22 @@ function simulateSecond(s: Scenario, w: World, c: Config, time: number) {
   if (w.phase !== 'idle' || time % 15 !== 0) return
   const candidates = choices(s, w, c, time)
   const nearest = [...candidates].sort((a, b) => a.pickup - b.pickup || a.orderId.localeCompare(b.orderId))
-  const ranked = [...candidates]
-    .filter((card) => {
-      const o = s.orders.find((o) => o.id === card.orderId)!
-      return o.price >= c.minPrice && card.net > 0 && card.rate >= c.minRate
-    })
-    .sort((a, b) => b.rate - a.rate || a.orderId.localeCompare(b.orderId))
+  const ranked =
+    w.strategy === 'smart'
+      ? shortlistOffers(
+          candidates.map((card) => ({
+            card,
+            order: { id: card.orderId, price: card.price, duration: card.tripSeconds },
+            pickup: card.pickup * 1000,
+            fits: card.price >= c.minPrice && card.net > 0 && card.rate >= c.minRate,
+          })),
+          revenuePolicy(c),
+        ).map(({ card }) => card)
+      : []
   const follows = w.strategy === 'smart' && draw(c.seed, time, 'follow') < c.adherence
   const selected = follows ? ranked[0] : nearest[0]
-  w.alternatives = (w.strategy === 'smart' ? ranked : nearest).slice(0, 3)
+  w.alternatives = w.strategy === 'smart' ? ranked : nearest.slice(0, 3)
+  w.availableOptions = candidates.length
   if (!selected) return
   w.seen.push(selected.orderId)
   w.current = selected.orderId
@@ -329,7 +360,7 @@ function simulateSecond(s: Scenario, w: World, c: Config, time: number) {
     time,
     'offer',
     selected.orderId,
-    `${w.strategy === 'smart' && follows ? 'Рекомендация' : 'Обычный выбор'} · ${Math.round(selected.rate)} ₽/ч`,
+    `${w.strategy === 'smart' && follows ? 'Рекомендация' : 'Обычный выбор'} · ${rateFormatter.format(selected.grossPerMinute)} ₽/мин`,
     selected.reason,
   )
 }

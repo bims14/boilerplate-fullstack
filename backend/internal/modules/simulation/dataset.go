@@ -216,12 +216,36 @@ func DataDir() string {
 	if dir := os.Getenv("SIMULATION_DATA_DIR"); dir != "" {
 		return dir
 	}
-	for _, dir := range []string{"data/drivee_test_data", "backend/data/drivee_test_data"} {
-		if _, err := os.Stat(filepath.Join(dir, "orders.csv")); err == nil {
-			return dir
+	return findDataDir(".")
+}
+
+func findDataDir(base string) string {
+	const fallback = "data/drivee_test_data"
+	for _, dir := range []string{
+		fallback,
+		"backend/data/drivee_test_data",
+		"../drivee_case_data/data",
+		"../../drivee_case_data/data",
+	} {
+		path := filepath.Join(base, dir)
+		if hasSimulationData(path) {
+			return path
 		}
 	}
-	return "data/drivee_test_data"
+	return filepath.Join(base, fallback)
+}
+
+func hasSimulationData(dir string) bool {
+	for _, name := range []string{
+		"bids.csv", "feed_snapshots.csv", "orders.csv", "shifts.csv",
+		"smart_notifications.csv", "zone_demand.csv", "zone_distances.csv",
+	} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
 }
 
 // NewHandler caches the bounded, immutable dataset. Simulation sessions stay in each browser.

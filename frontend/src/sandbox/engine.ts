@@ -143,7 +143,13 @@ export function offerRevenue(
   return { pickupSeconds, cycleSeconds, perMinute: (price * 60) / cycleSeconds }
 }
 
-export function shortlistOffers(cards: OfferCard[], policy: OfferPolicy, pool: 'nearby' | 'all' = 'nearby') {
+export function shortlistOffers<T extends Pick<OfferCard, 'fits' | 'pickup'> & {
+  order: Pick<Order, 'id' | 'price' | 'duration'>
+}>(
+  cards: readonly T[],
+  policy: Pick<OfferPolicy, 'pickupSpeedKmh' | 'minimumSeconds'>,
+  pool: 'nearby' | 'all' = 'nearby',
+) {
   const scored = cards
     .filter(({ fits, order, pickup }) => fits && order.price > 0 && order.duration > 0 && pickup >= 0)
     .map((card) => ({

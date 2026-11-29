@@ -37,6 +37,7 @@ const phaseLabels = {
   pickup: 'Подача',
   trip: 'Поездка',
 }
+const ratePerMinute = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
 const apiBase = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 async function getJSON<T>(path: string, signal: AbortSignal): Promise<T> {
   const r = await fetch(apiBase + path, { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) })
@@ -529,6 +530,7 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
       baseline: state.baseline,
       smart: state.smart,
       samples: state.samples,
+      recommendationPolicy: 'Three closest eligible orders, ranked by gross fare per minute of pickup and trip',
       assumptions:
         'Fixed historical market; manually configured response/win probabilities; no counterfactual price bidding; conditional estimates, not causal effects',
     }
@@ -759,10 +761,15 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
         <section className="lab-decisions panel">
           <div className="lab-section-heading">
             <div>
-              <h2>Почему выбран этот заказ</h2>
-              <p>Последнее сравнение доступных вариантов в экспериментальной линии.</p>
+              <h2>Подборка к последнему решению</h2>
+              <p>До трёх ближайших заказов по условиям. Выше заказ с большей расчётной выручкой за минуту.</p>
             </div>
           </div>
+          {state.smart.availableOptions > 0 && (
+            <p className="lab-footnote">
+              В подборке {candidates.length} из {state.smart.availableOptions} доступных заказов.
+            </p>
+          )}
           {candidates.length ? (
             candidates.map((card, i) => (
               <div className="lab-choice" key={card.orderId}>
@@ -770,14 +777,16 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
                   <span>
                     {i === 0 ? 'Лучший по оценке' : 'Альтернатива'} · #{card.orderId}
                   </span>
-                  <strong>{money(card.rate)} ₽/ч</strong>
+                  <strong>{ratePerMinute.format(card.grossPerMinute)} ₽/мин</strong>
                 </div>
                 <p>{card.reason}</p>
               </div>
             ))
           ) : (
             <p className="lab-empty">
-              Запустите эксперимент: каждые 15 секунд свободный водитель сравнивает доступные заказы.
+              {state.time < 15
+                ? 'Запустите эксперимент. Подборка появится при первом решении свободного водителя.'
+                : 'В момент последнего решения не было подходящих заказов.'}
             </p>
           )}
           {state.smart.offer && (
@@ -829,10 +838,11 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
             события только по мере наступления времени.
           </p>
           <p>
-            Обе симуляции начинают из зоны {s.initialZone} с одинаковыми настройками и seed. Обычный выбор —
-            ближайшая подача, рекомендации — ожидаемый чистый доход с учётом последующего ожидания. Это
-            простая контрольная стратегия, а не обученная копия поведения водителя. Прогноз ожидания
-            использует только уже завершённые 15-минутные интервалы; при отсутствии истории берётся 5 минут.
+            Обе симуляции начинают из зоны {s.initialZone} с одинаковыми настройками и seed. В обычном
+            прогоне водитель выбирает ближайший заказ. В прогоне с рекомендациями система берёт три
+            ближайших заказа, прошедших ограничения, и делит цену пассажира на суммарное время подачи
+            и поездки. Минимальное время для расчёта — одна минута. Порог чистого дохода в условиях
+            фильтрует кандидатов отдельно. Расходы учитываются в итоговом чистом доходе смены.
           </p>
           <p>
             Начальная зона наблюдалась в момент {s.initialZoneAt >= 0 ? '+' : ''}

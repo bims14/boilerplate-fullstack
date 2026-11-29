@@ -4,7 +4,7 @@
 
 Общий header связывает все разделы. [Голосовой тест телефона и настройки озвучки](docs/VOICE_TEST.md) доступны по `/#voice` и `/#voice-settings`.
 
-Быстрый старт: `make sandbox`, затем в другом терминале `cd frontend && npm ci && npm run dev`.
+Для быстрого старта нужны Go из `backend/go.mod` и Node.js 24.15 или новее в ветке 24. Запустите `make sandbox`, затем в другом терминале выполните `make frontend`.
 
 ---
 
@@ -82,7 +82,6 @@ VITE_API_URL=https://api.example.com make frontend   # фронт против �
 | `make lint` / `make fmt` | линтеры и форматирование |
 | `make gen` | `sqlc generate` и типы фронта из `docs/openapi.yaml` |
 | `make migrate` / `make seed` | миграции / миграции + dev-пользователи |
-| `cd frontend && npm run e2e` | Playwright против запущенного стека |
 
 ## Переменные окружения
 
