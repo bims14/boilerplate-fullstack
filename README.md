@@ -24,6 +24,8 @@ mcp.json    MCP-серверы
 
 Бэкенд кейса Drivee подключён по пути `/api/v1/drivee/shifts`. [Импорт смены, голосовые команды и экспорт log.csv](docs/DRIVEE.md).
 
+[Публикация Drivee Lab на Ubuntu через Nginx, HTTPS и пароль](deploy/nginx/README.md).
+
 ## Запуск за 5 минут
 
 Нужны Docker (с Compose v2 и buildx) и `make`. Ключи не нужны.
