@@ -2,7 +2,10 @@ name: drivee-nginx
 
 services:
   api:
-    build: ./backend
+    image: drivee-nginx-api:latest
+    build:
+      context: ./backend
+      target: sandbox
     command: ["sandbox"]
     restart: unless-stopped
     environment:
@@ -21,6 +24,7 @@ services:
           create_host_path: false
 
   frontend:
+    image: drivee-nginx-frontend:latest
     build:
       context: ./frontend
       args:

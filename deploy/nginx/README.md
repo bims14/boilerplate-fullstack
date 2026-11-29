@@ -127,6 +127,48 @@ curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:15173/api/v1/simulat
 
 Оба запроса должны вернуть `200`. Первый проверяет интерфейс, второй проверяет проксирование запроса к Go API и доступ к каталогу смен. Фронтенд слушает только `127.0.0.1` на ВМ, API доступен внутри сети Docker. [Как Docker публикует порты](https://docs.docker.com/engine/network/port-publishing/)
 
+### Если ВМ долго собирает образы
+
+Соберите образы на компьютере с рабочим Docker, а на ВМ загрузите готовый архив. Сравните результат `uname -m` на обеих машинах. Приведённые команды собирают образ для архитектуры локального Docker. Например, одинаковое значение `x86_64` означает, что можно использовать обычную сборку Linux amd64.
+
+На **локальном компьютере в WSL** откройте корень `boilerplate-fullstack`. Для сборки фронтенда с картой задайте публичный `VITE_2GIS_API_KEY` в локальном окружении. Настройки серверной озвучки будут взяты с ВМ при запуске.
+
+```bash
+docker info --format '{{.ServerVersion}}'
+docker compose --env-file .env.nginx.example -f docker-compose.nginx.yml build
+
+set -o pipefail
+docker image save drivee-nginx-api:latest drivee-nginx-frontend:latest | gzip > "$HOME/drivee-images.tar.gz"
+gzip -t "$HOME/drivee-images.tar.gz"
+ls -lh "$HOME/drivee-images.tar.gz"
+```
+
+Архив содержит готовые образы, без исходных CSV и файлов окружения. Сборка API для запуска через Nginx компилирует только `cmd/sandbox`. [Отдельные стадии Dockerfile](https://docs.docker.com/build/building/multi-stage/) · [Экспорт образов](https://docs.docker.com/reference/cli/docker/image/save/)
+
+Отправьте архив и обновлённый Compose-файл. Здесь путь и логин соответствуют ВМ `ubuntuuser@195.208.93.38`.
+
+```bash
+scp -i ~/.ssh/hsvds "$HOME/drivee-images.tar.gz" ubuntuuser@195.208.93.38:/home/ubuntuuser/
+scp -i ~/.ssh/hsvds docker-compose.nginx.yml ubuntuuser@195.208.93.38:/home/ubuntuuser/boilerplate-fullstack/
+```
+
+На **ВМ** дождитесь окончания предыдущей сборки или прервите её через `Ctrl+C`, если она ещё запущена в терминале. Затем загрузите архив и запустите контейнеры.
+
+```bash
+cd /home/ubuntuuser/boilerplate-fullstack
+sudo docker image load -i /home/ubuntuuser/drivee-images.tar.gz
+sudo docker compose --env-file .env.nginx -f docker-compose.nginx.yml up -d --no-build --pull never --wait
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:15173/api/v1/simulation/experiments/shifts
+```
+
+Команда запуска использует образы, загруженные из архива. Далее можно продолжить с сертификата и настройки Nginx. [Импорт образов](https://docs.docker.com/reference/cli/docker/image/load/) · [Запуск Compose](https://docs.docker.com/reference/cli/docker/compose/up/)
+
+Если фронтенд уже собран на ВМ и соответствует текущему коду, достаточно собрать и передать API. В команде сборки добавьте `build api`, а в `docker image save` оставьте только `drivee-nginx-api:latest`. Проверка наличия готового фронтенда на ВМ выглядит так.
+
+```bash
+sudo docker image inspect drivee-nginx-frontend:latest --format '{{.Id}}'
+```
+
 ## 5. Выпустите HTTPS-сертификат
 
 Сначала включите отдельный временный сайт HTTP. Он открывает только путь, по которому Let's Encrypt проверяет домен.
@@ -210,7 +252,7 @@ sudo certbot renew --dry-run
 
 ## Обновление и ошибки
 
-Для обновления повторите копирование **кода** из шага 3, затем команду `up -d --build --wait` из шага 4. Повторно переносить неизменившиеся CSV и выпускать сертификат при обновлении кода не требуется.
+Для обновления повторите выбранный способ публикации. При локальной сборке пересоберите нужный образ, перенесите архив и выполните `up -d --no-build --pull never --wait`. При сборке на ВМ обновите код и выполните `up -d --build --wait`. Оба способа используют уже размещённые CSV и действующий сертификат.
 
 - **502 или 504** — проверьте контейнеры командой `sudo docker compose --env-file .env.nginx -f docker-compose.nginx.yml logs --tail=100 api frontend` из `/srv/drivee/app`. Если первая загрузка поздней смены утыкается в таймаут, проверьте, как работает начальная смена каталога, и посмотрите время ответа Go API.
 - **Страница открылась, но каталог смен недоступен** — сверьте `SIMULATION_DATA_HOST_DIR` и наличие семи читаемых CSV. Повторите локальный запрос из шага 4.
