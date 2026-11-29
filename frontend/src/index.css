@@ -1889,6 +1889,25 @@ h1 > small {
   overflow: auto;
   padding-top: 10px;
 }
+.smart-shortlist-title {
+  color: #3f522f;
+  font-size: 13px;
+  font-weight: 650;
+  margin: 0;
+}
+.smart-shortlist-title + .smart-caption {
+  margin: 4px 0 10px;
+}
+.smart-all-orders summary {
+  color: #59723f;
+  cursor: pointer;
+  font-size: 12px;
+  margin: 6px 0 8px;
+  padding: 5px 0;
+}
+.smart-card .smart-score-detail {
+  color: #59723f;
+}
 .smart-card {
   border: 1px solid #e7ebdf;
   border-radius: 7px;

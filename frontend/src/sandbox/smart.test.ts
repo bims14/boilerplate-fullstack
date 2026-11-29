@@ -30,6 +30,7 @@ import {
   driverFeed,
   initialState,
   reduce,
+  shortlistOffers,
   type Dataset,
   type Order,
   type State,
@@ -91,6 +92,33 @@ describe('jora smart offers', () => {
     expect(cards.map((c) => c.order.id)).toEqual(['high', 'low'])
     expect(cards[1].recommended).toBe(false)
   })
+  it('shortlists the three nearest eligible orders and puts the best rate first', () => {
+    const driver = createDriver('d', 'Айсен', 1)
+    driver.minPrice = 100
+    const scenario = { ...data, distances: { '1:2': 1, '1:3': 2, '1:4': 3, '1:5': 8 } }
+    const offers = [
+      { id: 'closest', from: 2, price: 210, duration: 1800 },
+      { id: 'better-rate', from: 3, price: 350, duration: 900 },
+      { id: 'third-nearest', from: 4, price: 200, duration: 1500 },
+      { id: 'distant', from: 5, price: 1500, duration: 600 },
+      { id: 'out-of-filter', from: 1, price: 50, duration: 60 },
+    ]
+    const state = setup()
+    state.orders = offers.map((order) => ({
+      ...data.orders[0],
+      ...order,
+      status: 'waiting',
+      rejected: [],
+    }))
+    const feed = driverFeed(state, scenario, driver)
+    const savedIds = feed.map(({ order }) => order.id)
+    const shortlist = shortlistOffers(feed, scenario.offerPolicy)
+    expect(shortlist.map(({ order }) => order.id)).toEqual(['better-rate', 'closest', 'third-nearest'])
+    expect(shortlist[0].perMinute).toBeCloseTo(350 * 60 / (900 + 288))
+    expect(feed.map(({ order }) => order.id)).toEqual(savedIds)
+    expect(feed).toHaveLength(5)
+  })
+
   it('applies filters only to smart recommendations and preserves them on reset', () => {
     const s = setup()
     s.drivers[0].minPrice = 500

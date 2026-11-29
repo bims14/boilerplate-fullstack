@@ -132,12 +132,46 @@ export interface OfferCard {
   fits: boolean
   recommended: boolean
 }
+export function offerRevenue(
+  price: number,
+  pickupM: number,
+  tripSeconds: number,
+  policy: Pick<OfferPolicy, 'pickupSpeedKmh' | 'minimumSeconds'>,
+) {
+  const pickupSeconds = (pickupM * 3.6) / policy.pickupSpeedKmh
+  const cycleSeconds = Math.max(policy.minimumSeconds, pickupSeconds + tripSeconds)
+  return { pickupSeconds, cycleSeconds, perMinute: (price * 60) / cycleSeconds }
+}
+
+export function shortlistOffers(cards: OfferCard[], policy: OfferPolicy, pool: 'nearby' | 'all' = 'nearby') {
+  const scored = cards
+    .filter(({ fits, order, pickup }) => fits && order.price > 0 && order.duration > 0 && pickup >= 0)
+    .map((card) => ({
+      ...card,
+      ...offerRevenue(card.order.price, card.pickup, card.order.duration, policy),
+    }))
+    .filter((card) => Number.isFinite(card.perMinute) && card.perMinute > 0)
+  const candidates =
+    pool === 'nearby'
+      ? scored.sort((a, b) => a.pickup - b.pickup || a.order.id.localeCompare(b.order.id)).slice(0, 3)
+      : scored
+  return candidates
+    .sort(
+      (a, b) =>
+        b.perMinute - a.perMinute ||
+        a.pickup - b.pickup ||
+        b.order.price - a.order.price ||
+        a.order.id.localeCompare(b.order.id),
+    )
+    .slice(0, 3)
+}
+
 // Port of drivee.AssessOffer from jora. The constants come from the same Go policy.
 export function assessOffer(data: Dataset, d: Driver, order: Order): OfferCard {
   const policy = data.offerPolicy
   const pickup = Math.round(distance(data, d.zone, order.from) * 1000)
-  const seconds = Math.max(policy.minimumSeconds, order.duration + (pickup * 3.6) / policy.pickupSpeedKmh)
-  const rate = Math.floor((order.price * 3600) / seconds)
+  const { cycleSeconds } = offerRevenue(order.price, pickup, order.duration, policy)
+  const rate = Math.floor((order.price * 3600) / cycleSeconds)
   const bid = Math.max(
     order.price,
     Math.min(order.recommended ?? order.price, Math.round(order.price * (1 + policy.maxBidIncrease))),

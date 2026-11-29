@@ -3,12 +3,69 @@ import { MessageSquare, Send, Sparkles, Volume2 } from 'lucide-react'
 import {
   assessOffer,
   driverFeed,
+  shortlistOffers,
+  type OfferCard,
+  type OfferPolicy,
   type Action,
   type CommandIntent,
   type Dataset,
   type Driver,
   type State,
 } from './engine'
+
+const decimals = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
+
+type ShortlistedOffer = ReturnType<typeof shortlistOffers>[number]
+
+function OfferRow({
+  card,
+  details,
+  policy,
+  canSelect,
+  select,
+}: {
+  card: OfferCard
+  details?: ShortlistedOffer
+  policy: OfferPolicy
+  canSelect: boolean
+  select: (id: string) => void
+}) {
+  const { order } = card
+  return (
+    <article className={`smart-card ${details || card.recommended ? 'recommended' : ''}`}>
+      <div>
+        <strong>
+          #{order.id} · {order.price.toLocaleString('ru-RU')} ₽
+        </strong>
+        <span>
+          {details ? `${decimals.format(details.perMinute)} ₽/мин` : `${card.rate.toLocaleString('ru-RU')} ₽/ч`}
+        </span>
+      </div>
+      <p>
+        Зона {order.from} → {order.to} · {decimals.format(card.pickup / 1000)} км до подачи
+      </p>
+      {details ? (
+        <p className="smart-score-detail">
+          Подача ≈ {decimals.format(details.pickupSeconds / 60)} мин · поездка ≈{' '}
+          {decimals.format(order.duration / 60)} мин
+          {details.cycleSeconds === policy.minimumSeconds && (
+            <> · в расчёте от {decimals.format(policy.minimumSeconds / 60)} мин</>
+          )}
+        </p>
+      ) : (
+        <div>
+          <span>Ставка {card.bid} ₽</span>
+          <small>{!card.fits ? 'Вне фильтров' : card.recommended ? 'Выше порога' : 'Ниже порога'}</small>
+        </div>
+      )}
+      {canSelect && (
+        <button className="secondary" aria-label={`Выбрать заказ ${order.id}`} onClick={() => select(order.id)}>
+          Выбрать заказ
+        </button>
+      )}
+    </article>
+  )
+}
 
 export function SmartPanel({
   driver,
@@ -29,6 +86,17 @@ export function SmartPanel({
   const heard = useRef(new Set<string>())
   const request = useRef<AbortController | null>(null)
   const cards = driverFeed(state, data, driver)
+  const shortlist = driver.smart ? shortlistOffers(cards, data.offerPolicy) : []
+  const renderOffer = (card: OfferCard, details?: ShortlistedOffer) => (
+    <OfferRow
+      key={card.order.id}
+      card={card}
+      details={details}
+      policy={data.offerPolicy}
+      canSelect={driver.status === 'idle'}
+      select={(orderId) => dispatch({ type: 'select-offer', id: driver.id, orderId })}
+    />
+  )
   const current = state.orders.find((o) => o.id === driver.orderId && o.status === 'offered')
   const latestReply = state.events.find((e) => e.driverId === driver.id && e.kind === 'assistant')
   useEffect(
@@ -145,39 +213,28 @@ export function SmartPanel({
       {tab === 'feed' ? (
         <div className="smart-feed">
           {cards.length ? (
-            cards.slice(0, 20).map((card) => (
-              <article className={`smart-card ${card.recommended ? 'recommended' : ''}`} key={card.order.id}>
-                <div>
-                  <strong>#{card.order.id}</strong>
-                  <span>{card.rate.toLocaleString('ru-RU')} ₽/ч</span>
-                </div>
-                <p>
-                  Зона {card.order.from} → {card.order.to} · {(card.pickup / 1000).toFixed(1)} км до подачи
-                </p>
-                <div>
-                  <span>
-                    {card.order.price} ₽ · ставка {card.bid} ₽
-                  </span>
-                  <small>
-                    {!card.fits ? 'Вне фильтров' : card.recommended ? 'Рекомендуем' : 'Ниже порога'}
-                  </small>
-                </div>
-                {driver.status === 'idle' && (
-                  <button
-                    className="secondary"
-                    onClick={() => dispatch({ type: 'select-offer', id: driver.id, orderId: card.order.id })}
-                  >
-                    Выбрать заказ
-                  </button>
+            driver.smart ? (
+              <>
+                {shortlist.length > 0 && (
+                  <section aria-label="Рекомендуемые заказы">
+                    <h3 className="smart-shortlist-title">Рекомендуемые заказы</h3>
+                    <p className="smart-caption">
+                      Три ближайшие подачи по вашим фильтрам. Выше заказ с большей выручкой за минуту подачи и поездки.
+                    </p>
+                    {shortlist.map((card) => renderOffer(card, card))}
+                  </section>
                 )}
-              </article>
-            ))
+                <details className="smart-all-orders" open={shortlist.length === 0 ? true : undefined}>
+                  <summary>Все заказы · {cards.length}</summary>
+                  {cards.map((card) => renderOffer(card))}
+                </details>
+              </>
+            ) : (
+              cards.map((card) => renderOffer(card))
+            )
           ) : (
             <p className="smart-empty">Пока нет доступных заказов в радиусе водителя.</p>
           )}
-          <p className="smart-caption">
-            Лента доступна для ручного выбора, включая заказы вне фильтров. Чужие резервы скрыты.
-          </p>
         </div>
       ) : (
         <div className="assistant-box">
