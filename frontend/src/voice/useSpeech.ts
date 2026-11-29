@@ -10,6 +10,7 @@ export function useSpeech() {
     ducked = useRef(false),
     browserSpeaking = useRef(false),
     completion = useRef<(() => void) | null>(null)
+  const [speaking, setSpeaking] = useState(false)
   const [error, setError] = useState(''),
     [latency, setLatency] = useState<number | null>(null),
     [preparing, setPreparing] = useState(0)
@@ -81,6 +82,7 @@ export function useSpeech() {
     }
   }
   function stop() {
+    if (mounted.current) setSpeaking(false)
     const done = completion.current
     completion.current = null
     generation.current.value++
@@ -98,11 +100,15 @@ export function useSpeech() {
     const finish = () => {
       if (completed) return
       completed = true
-      if (completion.current === finish) completion.current = null
+      if (completion.current === finish) {
+        completion.current = null
+        if (mounted.current) setSpeaking(false)
+      }
       browserSpeaking.current = false
       onFinished?.()
     }
     completion.current = finish
+    if (mounted.current) setSpeaking(true)
     const token = generation.current.value,
       start = performance.now()
     setError('')
@@ -184,5 +190,5 @@ export function useSpeech() {
         setError(err instanceof Error ? err.message : 'Не удалось подготовить озвучку')
     }
   }
-  return { error, latency, preparing, speak, stop, duck, prewarm, cancelPrewarm }
+  return { error, latency, preparing, speaking, speak, stop, duck, prewarm, cancelPrewarm }
 }

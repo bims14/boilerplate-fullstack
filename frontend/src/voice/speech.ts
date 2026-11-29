@@ -20,6 +20,7 @@ export interface SpeechSettings {
   duckSpeech: boolean
   shortAnnouncement: boolean
   echoCancellation: boolean
+  wakeWordEnabled: boolean
 }
 export const speechDefaults: SpeechSettings = {
   enabled: false,
@@ -42,6 +43,7 @@ export const speechDefaults: SpeechSettings = {
   duckSpeech: true,
   shortAnnouncement: true,
   echoCancellation: true,
+  wakeWordEnabled: false,
 }
 export function speechRate(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.min(2, Math.max(0.75, value)) : 1
@@ -150,10 +152,65 @@ const numbers: Record<string, number> = {
 }
 // Fast path mirrors the deterministic Go parser and is covered by Russian command regression cases.
 export function parseFastCommand(text: string): PhoneCommandIntent {
+  const ordinals: Record<string, number> = {
+    первый: 1,
+    первого: 1,
+    первую: 1,
+    второй: 2,
+    второго: 2,
+    вторую: 2,
+    третий: 3,
+    третьего: 3,
+    третью: 3,
+    четвертый: 4,
+    четвертого: 4,
+    пятый: 5,
+    пятого: 5,
+    шестой: 6,
+    шестого: 6,
+    седьмой: 7,
+    седьмого: 7,
+    восьмой: 8,
+    восьмого: 8,
+    девятый: 9,
+    девятого: 9,
+    десятый: 10,
+    десятого: 10,
+  }
+  const normalized = text
+    .toLowerCase()
+    .replaceAll('ё', 'е')
+    .trim()
+    .replace(/[.!?]+$/, '')
+  const ordinalPattern = Object.keys(ordinals).join('|')
+  const target =
+    normalized.match(
+      new RegExp(`(?:^|\\s)(?:на |для )?(${ordinalPattern}|[0-9]+(?:-й|-го)?) заказ(?:а)?(?=\\s|$)`),
+    ) ?? normalized.match(new RegExp(`(?:^|\\s)(?:на |для )?(${ordinalPattern})(?=\\s|$)`))
+  if (target) {
+    const rest = `${normalized.slice(0, target.index)} ${normalized.slice(target.index! + target[0].length)}`
+      .trim()
+      .replace(/\s+/g, ' ')
+    const orderIndex = ordinals[target[1]] ?? Number.parseInt(target[1], 10)
+    if (/^(выбери|выбрать|открой|открыть|покажи)$/.test(rest))
+      return { kind: 'select', price: 0, pickup_m: 0, orderIndex }
+    const intent = parseFastCommand(rest)
+    return { ...intent, orderIndex }
+  }
+  if (
+    /^(ставь|поставь|ставка|предложи|повысь|повышай|подними|увеличь|добавь|накинь|на).*\s-\d/i.test(
+      text.trim(),
+    )
+  )
+    return { kind: 'bid', price: -1, pickup_m: 0 }
   const words: string[] = []
   let value = -1
-  for (const token of text.toLowerCase().replaceAll('ё', 'е').split(/\s+/)) {
+  for (const token of text.toLowerCase().replaceAll('ё', 'е').replaceAll('%', ' процентов ').split(/\s+/)) {
     const word = token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+    if (['тысяча', 'тысячи', 'тысяч', 'тысячу'].includes(word)) {
+      value = Math.max(1, value) * 1000
+      continue
+    }
     if (word in numbers) {
       value = Math.max(0, value) + numbers[word]
       continue
@@ -169,6 +226,8 @@ export function parseFastCommand(text: string): PhoneCommandIntent {
     result = { kind: '', price: 0, pickup_m: 0 }
   const exact: Record<string, string> = {
     бери: 'accept',
+    возьми: 'accept',
+    'возьми заказ': 'accept',
     'бери заказ': 'accept',
     'принимай заказ': 'accept',
     'прими заказ': 'accept',
@@ -192,7 +251,33 @@ export function parseFastCommand(text: string): PhoneCommandIntent {
   }
   if (exact[t]) return { ...result, kind: exact[t] }
   if (t.includes('сколько') && t.includes('заработ')) return { ...result, kind: 'earnings' }
-  const bid = t.match(/^(ставь|поставь|ставка|предложи) ([0-9]+)( руб(ль|ля|лей)?)?$/)
+  const shorthand = t.match(/^на ([0-9]+(?:[.,][0-9]+)?)(?: (процент[а-я]*|руб[а-я]*))?$/)
+  if (shorthand)
+    return {
+      ...result,
+      kind: 'bid',
+      bidChange: {
+        unit: shorthand[2]?.startsWith('процент') ? 'percent' : 'rubles',
+        value: Number(shorthand[1].replace(',', '.')),
+      },
+    }
+  const adjust = t.match(
+    /^(?:повысь|повышай|подними|увеличь|добавь|накинуть|накинь)(?: цену| ставку| заказ)?(?: на)? ([0-9]+(?:[.,][0-9]+)?)(?: (процент[а-я]*|руб[а-я]*))?$/,
+  )
+  if (adjust)
+    return {
+      ...result,
+      kind: 'bid',
+      bidChange: {
+        unit: adjust[2]?.startsWith('процент') ? 'percent' : 'rubles',
+        value: Number(adjust[1].replace(',', '.')),
+      },
+    }
+  const raiseTo = t.match(
+    /^(?:повысь|повышай|подними|увеличь)(?: цену| ставку| заказ)? до ([0-9]+)(?: руб[а-я]*)?$/,
+  )
+  if (raiseTo) return { ...result, kind: 'bid', price: Number(raiseTo[1]) }
+  const bid = t.match(/^(ставь|поставь|ставка|предложи) ([0-9]+)( руб(ль|ля|лей)?| рублей)?$/)
   if (bid) return { ...result, kind: 'bid', price: Number(bid[2]) }
   const settings: Partial<PhoneSettings> = {}
   const amount = '([0-9]+(?:[.,][0-9]+)?)'

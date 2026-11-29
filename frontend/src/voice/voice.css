@@ -833,9 +833,14 @@
 }
 .voice-log-heading {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-content: space-between;
   align-items: center;
   margin: 22px 0 10px;
+}
+.voice-log-heading > button {
+  width: 100%;
 }
 .voice-log-heading h3 {
   font-size: 13px;
@@ -1238,4 +1243,204 @@
 .phone-offer-overlay .phone-offer-foot {
   font-size: 9px;
   padding: 9px 13px;
+}
+
+.phone-voice-bar {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid #e1e6d8;
+  background: #f5f9ee;
+}
+.phone-voice-bar button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px;
+  border: 1px solid #bed692;
+  border-radius: 8px;
+  background: white;
+  color: #506b32;
+  font-size: 11px;
+}
+.phone-voice-bar button.listening {
+  background: #e5f5cf;
+  border-color: #83ad4c;
+}
+.phone-voice-bar small {
+  display: block;
+  margin-top: 4px;
+  color: #67745b;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.voice-section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.voice-section-nav a,
+.voice-section-nav button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 13px;
+  font-size: 13px;
+}
+.voice-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  align-items: start;
+  margin-top: 24px;
+}
+.voice-settings-card {
+  padding: 24px;
+  min-width: 0;
+}
+.voice-settings-card:last-child {
+  grid-column: 1 / -1;
+}
+.voice-settings-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 22px;
+  font-size: 18px;
+}
+.voice-settings-card h3 {
+  font-size: 14px;
+  margin: 22px 0 10px;
+}
+.voice-order-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+}
+.voice-settings-help {
+  margin-top: 18px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #78866d;
+}
+.voice-settings-help summary {
+  cursor: pointer;
+}
+.voice-diagnostic-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin-bottom: 24px;
+}
+.voice-diagnostic-summary article {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.voice-diagnostic-summary span {
+  font-size: 13px;
+  color: #78866d;
+}
+.voice-diagnostic-summary strong {
+  font-size: 28px;
+  color: #7ba14d;
+}
+.voice-diagnostic-summary small {
+  font-size: 11px;
+  line-height: 1.6;
+  color: #8d9982;
+}
+.voice-journal-panel {
+  padding: 24px;
+}
+.voice-journal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.voice-journal-toolbar h2 {
+  flex: 1;
+  font-size: 18px;
+}
+.voice-journal-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.voice-journal-toolbar input,
+.voice-journal-toolbar select {
+  border: 1px solid #dce5d3;
+  border-radius: 8px;
+  padding: 10px;
+  background: white;
+  font-size: 12px;
+  min-width: 0;
+}
+.voice-journal-toolbar input {
+  width: 280px;
+}
+.voice-journal {
+  max-height: 65vh;
+  overflow: auto;
+  margin-top: 16px;
+}
+.voice-journal article {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 16px;
+  border-top: 1px solid #ecf0e6;
+  padding: 16px 0;
+}
+.voice-journal time,
+.voice-journal article span {
+  color: #8d9982;
+  font-size: 11px;
+}
+.voice-journal article p {
+  margin-top: 7px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.voice-journal details {
+  margin-top: 9px;
+  font-size: 11px;
+  color: #78866d;
+}
+.voice-journal pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  background: #f7f9f4;
+  margin-top: 8px;
+}
+.voice-journal .command p {
+  color: #7383a4;
+}
+.voice-journal .assistant p,
+.voice-journal .action p {
+  color: #6c963b;
+}
+@media (max-width: 740px) {
+  .voice-section-nav {
+    margin-top: 15px;
+  }
+  .voice-settings-grid,
+  .voice-order-settings-grid,
+  .voice-diagnostic-summary {
+    grid-template-columns: 1fr;
+  }
+  .voice-settings-card,
+  .voice-journal-panel {
+    padding: 18px;
+  }
+  .voice-journal-toolbar input {
+    width: 100%;
+  }
 }

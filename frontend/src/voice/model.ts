@@ -1,4 +1,7 @@
 import type { CommandIntent } from '../sandbox/engine'
+export function sampleBidDelay(minSeconds: number, maxSeconds: number, roll: number) {
+  return Math.round((minSeconds + (maxSeconds - minSeconds) * Math.min(1, Math.max(0, roll))) * 1000)
+}
 export interface PhoneOrder {
   id: string
   from: string
@@ -14,6 +17,11 @@ export interface PhoneOrder {
   expires: number
   status: 'feed' | 'accepted' | 'skipped' | 'bid' | 'done' | 'expired'
   bid?: number
+  originalPrice?: number
+  bidAttempt?: number
+  bidDelayMs?: number
+  bidChance?: number
+  bidResult?: 'pending' | 'accepted' | 'rejected' | 'expired'
 }
 export interface PhoneSettings {
   goodRate: number
@@ -23,12 +31,55 @@ export interface PhoneSettings {
   minPrice: number
   maxPickup: number
   nearbyKm: number
+  bidDelayMin: number
+  bidDelayMax: number
 }
 export interface PhoneCommandIntent extends CommandIntent {
   settings?: Partial<PhoneSettings>
+  orderIndex?: number
+  bidChange?: { unit: 'percent' | 'rubles'; value: number }
+}
+// Synthetic passenger behaviour, not a model calibrated on real acceptances.
+export function bidAcceptanceChance(original: number, offered: number): number {
+  if (!Number.isFinite(original) || original <= 0 || !Number.isFinite(offered) || offered < original) return 0
+  const uplift = (offered / original - 1) * 100
+  const points = [
+    [0, 0.98],
+    [5, 0.9],
+    [10, 0.8],
+    [20, 0.55],
+    [40, 0.2],
+    [100, 0.02],
+  ]
+  for (let i = 1; i < points.length; i++) {
+    const [x, y] = points[i],
+      [prevX, prevY] = points[i - 1]
+    if (uplift <= x) return prevY + ((y - prevY) * (uplift - prevX)) / (x - prevX)
+  }
+  return 0.02
 }
 export function visibleOrders(s: PhoneState) {
   return s.orders.filter((o) => o.status === 'feed' && o.expires > s.time && estimate(o, s.settings).fits)
+}
+export function rankedOrders(s: PhoneState) {
+  const feed = visibleOrders(s)
+  return s.tab === 'priority'
+    ? feed.sort((a, b) => estimate(b, s.settings).rate - estimate(a, s.settings).rate)
+    : feed
+}
+export function loadBidTiming() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('drivee.bid.v1') || '{}')
+    const min =
+      typeof raw.min === 'number' && Number.isFinite(raw.min) ? Math.min(30, Math.max(0.1, raw.min)) : 1
+    const max =
+      typeof raw.max === 'number' && Number.isFinite(raw.max)
+        ? Math.min(30, Math.max(min, raw.max))
+        : Math.max(3, min)
+    return { bidDelayMin: min, bidDelayMax: max }
+  } catch {
+    return { bidDelayMin: 1, bidDelayMax: 3 }
+  }
 }
 export function filterSummary(s: PhoneSettings) {
   return `Цена от ${s.minPrice} ₽; подача ${s.maxPickup ? `до ${s.maxPickup} км` : 'без ограничения'}`
@@ -41,13 +92,19 @@ function applySettings(s: PhoneState, settings: Partial<PhoneSettings>) {
   }
   s.settings.greatRate = Math.max(s.settings.goodRate, s.settings.greatRate)
   s.settings.commission = Math.min(0.7, s.settings.commission)
+  s.settings.bidDelayMin = Math.min(30, Math.max(0.1, s.settings.bidDelayMin))
+  s.settings.bidDelayMax = Math.min(30, Math.max(0.1, s.settings.bidDelayMax))
+  if (settings.bidDelayMin !== undefined)
+    s.settings.bidDelayMax = Math.max(s.settings.bidDelayMin, s.settings.bidDelayMax)
+  else s.settings.bidDelayMin = Math.min(s.settings.bidDelayMin, s.settings.bidDelayMax)
 }
 export interface PhoneLog {
   id: number
   at: number
-  kind: 'incoming' | 'command' | 'assistant' | 'action'
+  kind: 'incoming' | 'command' | 'assistant' | 'action' | 'diagnostic'
   text: string
   orderId?: string
+  details?: Record<string, unknown>
 }
 export interface PhoneState {
   time: number
@@ -77,6 +134,8 @@ export const defaultSettings: PhoneSettings = {
   minPrice: 0,
   maxPickup: 0,
   nearbyKm: 0.5,
+  bidDelayMin: 1,
+  bidDelayMax: 3,
 }
 const templates: Omit<PhoneOrder, 'id' | 'born' | 'expires' | 'status'>[] = [
   {
@@ -147,9 +206,15 @@ export function estimate(o: PhoneOrder, s: PhoneSettings) {
       'ordinary' | 'good' | 'great',
   }
 }
-function log(s: PhoneState, kind: PhoneLog['kind'], text: string, orderId?: string) {
-  s.logs.unshift({ id: ++s.sequence, at: s.time, kind, text, orderId })
-  s.logs = s.logs.slice(0, 100)
+function log(
+  s: PhoneState,
+  kind: PhoneLog['kind'],
+  text: string,
+  orderId?: string,
+  details?: Record<string, unknown>,
+) {
+  s.logs.unshift({ id: ++s.sequence, at: s.time, kind, text, orderId, ...(details ? { details } : {}) })
+  s.logs = s.logs.slice(0, 5000)
 }
 function add(s: PhoneState, kind: 'next' | 'great' | 'nearby') {
   const count = s.orders.length,
@@ -174,12 +239,13 @@ function reconcile(s: PhoneState, allowOffer: boolean) {
     const o = s.orders.find((o) => o.id === s.modalId)
     if (
       !o ||
-      o.status !== 'feed' ||
-      !estimate(o, s.settings).fits ||
-      s.time >= (s.modalUntil ?? Infinity) ||
-      (s.modalUntil !== undefined &&
-        estimate(o, s.settings).tier !== 'great' &&
-        !(s.settings.nearbyKm > 0 && o.pickupKm <= s.settings.nearbyKm))
+      !['feed', 'bid'].includes(o.status) ||
+      (o.status !== 'bid' &&
+        (!estimate(o, s.settings).fits ||
+          s.time >= (s.modalUntil ?? Infinity) ||
+          (s.modalUntil !== undefined &&
+            estimate(o, s.settings).tier !== 'great' &&
+            !(s.settings.nearbyKm > 0 && o.pickupKm <= s.settings.nearbyKm))))
     ) {
       s.modalId = undefined
       s.modalUntil = undefined
@@ -197,7 +263,7 @@ function reconcile(s: PhoneState, allowOffer: boolean) {
           (s.settings.nearbyKm > 0 && o.pickupKm <= s.settings.nearbyKm)),
     )
     // Offers arriving while the driver is deciding stay in the feed; never queue dialogs.
-    if (!allowOffer || s.modalId || s.activeId) {
+    if (!allowOffer || s.modalId || s.activeId || s.orders.some((o) => o.status === 'bid')) {
       s.alerted.push(...candidates.map((o) => o.id))
       return
     }
@@ -244,13 +310,15 @@ export function initialPhone(generation = 0): PhoneState {
   return s
 }
 export type PhoneAction =
+  | { type: 'diagnostic'; text: string; details?: Record<string, unknown> }
   | { type: 'toggle' }
   | { type: 'tick'; holdOffer?: boolean }
   | { type: 'inject'; kind: 'next' | 'great' | 'nearby' }
   | { type: 'select'; id: string }
-  | { type: 'close'; id?: string; generation?: number }
+  | { type: 'close'; id?: string; generation?: number; automatic?: boolean }
   | { type: 'accept' | 'skip'; id: string }
-  | { type: 'bid'; id: string; price: number }
+  | { type: 'bid'; id: string; price: number; bidDelayRoll?: number }
+  | { type: 'bid-result'; id: string; generation: number; attempt: number; roll: number }
   | { type: 'complete' }
   | { type: 'reset' }
   | { type: 'settings'; settings: Partial<PhoneSettings> }
@@ -262,19 +330,23 @@ export type PhoneAction =
       generation: number
       intent: PhoneCommandIntent
       smartOnly?: boolean
+      bidDelayRoll?: number
     }
-function act(s: PhoneState, id: string | undefined, kind: 'accept' | 'skip' | 'bid', price = 0): string {
+function act(
+  s: PhoneState,
+  id: string | undefined,
+  kind: 'accept' | 'skip' | 'bid',
+  price = 0,
+  delayRoll = 0.5,
+): string {
   const o = s.orders.find((o) => o.id === id)
   if (!o || o.status !== 'feed' || o.expires <= s.time || !estimate(o, s.settings).fits)
     return 'Этот заказ уже недоступен. Выберите заказ в ленте.'
   if (s.activeId) return 'Уже есть активная поездка. Сначала завершите её.'
+  if (s.orders.some((order) => order.status === 'bid'))
+    return 'Дождитесь ответа пассажира на отправленную ставку.'
   if (kind === 'accept') {
-    o.status = 'accepted'
-    s.activeId = o.id
-    s.phase = 'pickup'
-    s.until = s.time + o.pickupMin * 60
-    s.modalId = undefined
-    s.modalUntil = undefined
+    takeOrder(s, o)
     return `Заказ #${o.id} принят за ${o.price} ₽. Едем к отправителю.`
   }
   if (kind === 'skip') {
@@ -285,12 +357,66 @@ function act(s: PhoneState, id: string | undefined, kind: 'accept' | 'skip' | 'b
     }
     return `Заказ #${o.id} пропущен.`
   }
-  if (!Number.isFinite(price) || price <= 0 || price > 10000000) return 'Некорректная ставка.'
+  if (
+    !Number.isFinite(price) ||
+    Math.round(price) < (o.originalPrice ?? o.price) ||
+    price <= 0 ||
+    price > 10000000
+  )
+    return 'Предложите цену не ниже исходной, до 10 000 000 ₽.'
+  o.originalPrice ??= o.price
   o.bid = Math.round(price)
+  o.bidAttempt = (o.bidAttempt ?? 0) + 1
+  o.bidChance = bidAcceptanceChance(o.originalPrice, o.bid)
+  o.bidResult = 'pending'
+  o.bidDelayMs = sampleBidDelay(s.settings.bidDelayMin, s.settings.bidDelayMax, delayRoll)
   o.status = 'bid'
+  if (s.modalId !== o.id) s.modalReason = undefined
+  s.modalId = o.id
+  s.modalUntil = undefined
+  return `Ставка ${o.bid} ₽ по #${o.id} отправлена. Шанс согласия ${Math.round(o.bidChance * 100)}%. Ждём ответ пассажира.`
+}
+function takeOrder(s: PhoneState, o: PhoneOrder) {
+  o.status = 'accepted'
+  s.activeId = o.id
+  s.phase = 'pickup'
+  s.until = s.time + o.pickupMin * 60
   s.modalId = undefined
   s.modalUntil = undefined
-  return `Ставка ${o.bid} ₽ по #${o.id} отправлена. Результат торгов не моделируется.`
+}
+function resolveBid(s: PhoneState, a: Extract<PhoneAction, { type: 'bid-result' }>) {
+  const o = s.orders.find((order) => order.id === a.id)
+  if (
+    !o ||
+    o.status !== 'bid' ||
+    o.bidAttempt !== a.attempt ||
+    a.generation !== s.generation ||
+    !Number.isFinite(a.roll) ||
+    a.roll < 0 ||
+    a.roll >= 1
+  )
+    return
+  if (o.expires <= s.time) {
+    o.status = 'expired'
+    o.bidResult = 'expired'
+    log(s, 'action', `Заказ #${o.id} истёк до ответа на ставку.`, o.id)
+  } else if (!s.activeId && a.roll < (o.bidChance ?? 0)) {
+    o.price = o.bid!
+    o.bidResult = 'accepted'
+    takeOrder(s, o)
+    log(s, 'action', `Пассажир согласился на ${o.price} ₽. Заказ #${o.id} принят. Едем к отправителю.`, o.id)
+  } else {
+    o.status = 'feed'
+    o.bidResult = 'rejected'
+    s.focusId = o.id
+    if (s.modalId === o.id && s.modalReason) s.modalUntil = s.time + 8
+    log(
+      s,
+      'action',
+      `Пассажир отклонил ${o.bid} ₽ по #${o.id}. Можно предложить другую цену или принять исходные ${o.price} ₽.`,
+      o.id,
+    )
+  }
 }
 function finish(s: PhoneState) {
   const o = s.orders.find((o) => o.id === s.activeId)
@@ -304,8 +430,19 @@ function finish(s: PhoneState) {
   log(s, 'action', `Заказ #${o.id} завершён · +${o.price} ₽`, o.id)
 }
 export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
-  if (a.type === 'reset') return initialPhone(state.generation + 1)
+  if (a.type === 'reset') {
+    const fresh = initialPhone(state.generation + 1)
+    fresh.settings.bidDelayMin = state.settings.bidDelayMin
+    fresh.settings.bidDelayMax = state.settings.bidDelayMax
+    return fresh
+  }
   if (a.type === 'tick' && !state.running) return state
+  if (
+    a.type === 'close' &&
+    a.automatic &&
+    state.orders.some((o) => o.id === state.modalId && o.status === 'bid')
+  )
+    return state
   if (a.type === 'command' && a.generation !== state.generation) return state
   if (a.type === 'command' && a.smartOnly && (state.modalId !== a.orderId || state.modalUntil === undefined))
     return state
@@ -314,7 +451,18 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
     ((a.id && a.id !== state.modalId) || (a.generation !== undefined && a.generation !== state.generation))
   )
     return state
+  if (
+    a.type === 'bid-result' &&
+    (a.generation !== state.generation ||
+      !state.orders.some((o) => o.id === a.id && o.status === 'bid' && o.bidAttempt === a.attempt))
+  )
+    return state
   const s = structuredClone(state)
+  if (a.type === 'diagnostic') {
+    log(s, 'diagnostic', a.text, undefined, a.details)
+    return s
+  }
+  if (a.type === 'bid-result') resolveBid(s, a)
   if (a.type === 'toggle') s.running = !s.running
   if (a.type === 'tab') s.tab = a.tab
   if (a.type === 'inject') add(s, a.kind)
@@ -334,7 +482,12 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
     s.modalUntil = undefined
   }
   if (a.type === 'accept' || a.type === 'skip' || a.type === 'bid')
-    log(s, 'action', act(s, a.id, a.type, a.type === 'bid' ? a.price : 0), a.id)
+    log(
+      s,
+      'action',
+      act(s, a.id, a.type, a.type === 'bid' ? a.price : 0, a.type === 'bid' ? a.bidDelayRoll : undefined),
+      a.id,
+    )
   if (a.type === 'complete') finish(s)
   if (a.type === 'tick') {
     if (a.holdOffer && s.modalUntil !== undefined) s.modalUntil++
@@ -351,13 +504,38 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
     if (s.time % 8 === 0 && s.orders.length < 50) add(s, s.orders.length % 5 === 4 ? 'great' : 'next')
   }
   if (a.type === 'command') {
-    log(s, 'command', a.text, a.orderId)
+    log(s, 'command', a.text, a.orderId, {
+      intent: a.intent,
+      generation: a.generation,
+      smartOnly: Boolean(a.smartOnly),
+    })
     let response = 'Не распознано. Скажите «бери», «пропусти», «ставь четыреста» или задайте фильтры.'
     const c = a.intent,
       o = s.orders.find((o) => o.id === a.orderId)
     if (c.kind === 'accept' || c.kind === 'skip' || c.kind === 'bid')
-      response = act(s, a.orderId, c.kind, c.price)
-    else if (c.kind === 'earnings') response = `Заработано ${s.gross} ₽, завершено ${s.rides} поездок.`
+      response = act(
+        s,
+        a.orderId,
+        c.kind,
+        c.bidChange && o
+          ? Math.round(
+              (o.bidResult === 'rejected' ? (o.bid ?? o.price) : o.price) *
+                (c.bidChange.unit === 'percent' ? 1 + c.bidChange.value / 100 : 1) +
+                (c.bidChange.unit === 'rubles' ? c.bidChange.value : 0),
+            )
+          : c.price,
+        a.bidDelayRoll,
+      )
+    else if (c.kind === 'select') {
+      if (o?.status === 'feed' && o.expires > s.time && estimate(o, s.settings).fits) {
+        s.focusId = o.id
+        s.modalId = o.id
+        s.modalUntil = undefined
+        s.modalReason = undefined
+        if (!s.alerted.includes(o.id)) s.alerted.push(o.id)
+        response = `Выбран заказ #${o.id}, ${o.price} ₽.`
+      } else response = 'Этот заказ уже недоступен. Обновите выбор в ленте.'
+    } else if (c.kind === 'earnings') response = `Заработано ${s.gross} ₽, завершено ${s.rides} поездок.`
     else if (c.kind === 'filter') {
       applySettings(
         s,
@@ -378,11 +556,11 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
       response =
         o?.status === 'feed' && o.expires > s.time
           ? c.kind === 'suggest'
-            ? `Предлагаю ставку ${Math.min(Math.round(o.price * 1.15), o.price + 50)} ₽. Победа не гарантирована.`
+            ? `Предлагаю ${Math.round(o.price * 1.05)} ₽ (+5%). Шанс согласия около ${Math.round(bidAcceptanceChance(o.price, Math.round(o.price * 1.05)) * 100)}%. Скажите «повысь на пять процентов».`
             : `Заказ #${o.id}: ${o.price} ₽, подача ${o.pickupMin} мин, ожидаемый доход ${estimate(o, s.settings).rate} ₽/ч.`
           : 'Этот заказ уже недоступен. Выберите заказ в ленте.'
     log(s, 'assistant', response, a.orderId)
   }
-  reconcile(s, !state.modalId && !state.activeId)
+  reconcile(s, !state.modalId && !state.activeId && !state.orders.some((o) => o.status === 'bid'))
   return s
 }

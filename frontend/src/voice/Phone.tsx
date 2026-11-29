@@ -4,6 +4,7 @@ import {
   CreditCard,
   List,
   Menu,
+  Mic,
   MoreVertical,
   Navigation,
   Route,
@@ -16,13 +17,15 @@ import {
 } from 'lucide-react'
 import {
   estimate,
+  bidAcceptanceChance,
   filterSummary,
   visibleOrders,
+  rankedOrders,
   type PhoneAction,
   type PhoneOrder,
   type PhoneState,
 } from './model'
-import { useEffect, type Dispatch } from 'react'
+import { useEffect, useState, type Dispatch } from 'react'
 function RouteMap({ order }: { order: PhoneOrder }) {
   return (
     <div className="phone-route-map">
@@ -112,6 +115,8 @@ function OfferDialog({
   dispatch: Dispatch<PhoneAction>
 }) {
   const score = estimate(order, state.settings)
+  const pending = order.status === 'bid'
+  const [offerPrice, setOfferPrice] = useState(String(Math.round(order.price * 1.05)))
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') dispatch({ type: 'close' })
@@ -143,7 +148,7 @@ function OfferDialog({
                   : 'Предложение заказа'}
             </span>
             <h2 id="phone-offer-title">Заказ #{order.id}</h2>
-            {state.modalUntil !== undefined && <small>Смарт-уведомление</small>}
+            {(state.modalUntil !== undefined || state.modalReason) && <small>Смарт-уведомление</small>}
           </div>
           <button aria-label="Закрыть предложение" onClick={() => dispatch({ type: 'close' })}>
             <X size={18} />
@@ -156,20 +161,68 @@ function OfferDialog({
             <strong>{score.rate.toLocaleString('ru-RU')} ₽/ч</strong>
             <span>~{Math.round(score.profit)} ₽ после расходов</span>
           </div>
-          <button className="phone-accept" onClick={() => dispatch({ type: 'accept', id: order.id })}>
-            Принять за {order.price} ₽
-          </button>
-          <p className="phone-bid-caption">Предложите свою цену:</p>
-          <div className="phone-bids">
-            {[50, 100, 150].map((extra) => (
-              <button
-                key={extra}
-                onClick={() => dispatch({ type: 'bid', id: order.id, price: order.price + extra })}
-              >
-                {order.price + extra} ₽
+          {pending ? (
+            <div className="phone-active-order" role="status">
+              <strong>Пассажир рассматривает {order.bid} ₽</strong>
+              <p>Шанс согласия {Math.round((order.bidChance ?? 0) * 100)}%. Ожидайте ответа.</p>
+            </div>
+          ) : (
+            <>
+              {order.bidResult === 'rejected' && (
+                <p className="phone-bid-caption" role="status">
+                  Пассажир отклонил {order.bid} ₽. Предложите другую цену.
+                </p>
+              )}
+              <button className="phone-accept" onClick={() => dispatch({ type: 'accept', id: order.id })}>
+                Принять за {order.price} ₽
               </button>
-            ))}
-          </div>
+              <p className="phone-bid-caption">Предложите свою цену:</p>
+              <div className="phone-bids">
+                {[5, 10, 20].map((percent) => {
+                  const price = Math.round(order.price * (1 + percent / 100))
+                  return (
+                    <button key={percent} onClick={() => dispatch({ type: 'bid', id: order.id, price })}>
+                      {price} ₽ · +{percent}%
+                    </button>
+                  )
+                })}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  dispatch({ type: 'bid', id: order.id, price: Number(offerPrice) })
+                }}
+              >
+                <label className="voice-field">
+                  Своя цена, ₽
+                  <input
+                    type="number"
+                    min={order.originalPrice ?? order.price}
+                    max="10000000"
+                    step="1"
+                    value={offerPrice}
+                    onChange={(e) => setOfferPrice(e.target.value)}
+                  />
+                </label>
+                <p className="phone-bid-caption">
+                  Шанс согласия:{' '}
+                  {Math.round(
+                    bidAcceptanceChance(order.originalPrice ?? order.price, Number(offerPrice)) * 100,
+                  )}
+                  % · демо
+                </p>
+                <button
+                  className="phone-accept"
+                  disabled={
+                    !Number.isFinite(Number(offerPrice)) ||
+                    Number(offerPrice) < (order.originalPrice ?? order.price)
+                  }
+                >
+                  Предложить {offerPrice || '—'} ₽
+                </button>
+              </form>
+            </>
+          )}
           <button className="phone-close" onClick={() => dispatch({ type: 'close' })}>
             Закрыть
           </button>
@@ -177,21 +230,38 @@ function OfferDialog({
             {state.modalUntil !== undefined
               ? `Предложение на экране ещё ${Math.max(0, state.modalUntil - state.time)} с · `
               : ''}
-            Скажите «бери», «пропусти» или «ставь четыреста»
+            Скажите «бери», «пропусти» или «повысь на пять процентов»
           </p>
         </div>
       </section>
     </div>
   )
 }
-export function Phone({ state: s, dispatch }: { state: PhoneState; dispatch: Dispatch<PhoneAction> }) {
+export function Phone({
+  state: s,
+  dispatch,
+  voice,
+}: {
+  state: PhoneState
+  dispatch: Dispatch<PhoneAction>
+  voice?: {
+    draft?: string
+    label: string
+    enabled: boolean
+    listening: boolean
+    supported: boolean
+    error: string
+    onToggle: () => void
+  }
+}) {
   const feed = visibleOrders(s),
+    pendingBid = s.orders.find((o) => o.status === 'bid'),
     active = s.orders.find((o) => o.id === s.activeId),
-    modal = s.orders.find((o) => o.id === s.modalId && o.status === 'feed' && estimate(o, s.settings).fits)
-  const sorted =
-    s.tab === 'priority'
-      ? [...feed].sort((a, b) => estimate(b, s.settings).rate - estimate(a, s.settings).rate)
-      : feed
+    modal = s.orders.find(
+      (o) =>
+        o.id === s.modalId && (o.status === 'bid' || (o.status === 'feed' && estimate(o, s.settings).fits)),
+    )
+  const sorted = rankedOrders(s)
   const time = `09:${String(41 + Math.floor(s.time / 60)).padStart(2, '0')}`
   return (
     <div className="phone-device">
@@ -214,6 +284,31 @@ export function Phone({ state: s, dispatch }: { state: PhoneState; dispatch: Dis
           </span>
           <Wrench size={16} />
         </div>
+        {voice && (
+          <div className="phone-voice-bar">
+            <button
+              className={voice.listening ? 'listening' : ''}
+              aria-label="Эдик: голосовое управление лентой"
+              aria-pressed={voice.enabled}
+              disabled={!voice.supported}
+              onClick={voice.onToggle}
+            >
+              <Mic size={15} />
+              <span>{voice.label}</span>
+            </button>
+            {voice.draft ? (
+              <small>Собираю команду: {voice.draft}</small>
+            ) : voice.error ? (
+              <small>{voice.error}</small>
+            ) : (
+              <small>
+                {voice.enabled
+                  ? '«Эдик» → «прими первый заказ» или «повысь на 50 первый заказ»'
+                  : 'Включите один раз и разрешите фоновый микрофон для кодового слова'}
+              </small>
+            )}
+          </div>
+        )}
         <div className="phone-content">
           {s.tab === 'feed' || s.tab === 'priority' ? (
             <>
@@ -225,6 +320,21 @@ export function Phone({ state: s, dispatch }: { state: PhoneState; dispatch: Dis
               {s.tab === 'priority' && (
                 <div className="phone-tab-note">Заказы по убыванию ожидаемого дохода</div>
               )}
+              {pendingBid && (
+                <div className="phone-active-order" role="status">
+                  <span>Пассажир рассматривает цену</span>
+                  <strong>
+                    Заказ #{pendingBid.id} · ставка {pendingBid.bid} ₽
+                  </strong>
+                  <p>
+                    Исходная цена {pendingBid.originalPrice} ₽ · шанс согласия{' '}
+                    {Math.round((pendingBid.bidChance ?? 0) * 100)}%
+                  </p>
+                  <small>
+                    Ответ через {s.settings.bidDelayMin}–{s.settings.bidDelayMax} с
+                  </small>
+                </div>
+              )}
               {active && (
                 <div className="phone-active-order">
                   <span>{s.phase === 'pickup' ? 'Едем к отправителю' : 'Едем к получателю'}</span>
@@ -232,10 +342,15 @@ export function Phone({ state: s, dispatch }: { state: PhoneState; dispatch: Dis
                     Заказ #{active.id} · {active.price} ₽
                   </strong>
                   <p>{s.phase === 'pickup' ? active.from : active.to}</p>
+                  {active.bidResult === 'accepted' && (
+                    <p>
+                      Пассажир согласовал {active.price} ₽ вместо {active.originalPrice} ₽
+                    </p>
+                  )}
                   <button onClick={() => dispatch({ type: 'complete' })}>Завершить демо-поездку</button>
                 </div>
               )}
-              {sorted.map((o) => {
+              {sorted.map((o, index) => {
                 const score = estimate(o, s.settings)
                 return (
                   <article
@@ -247,6 +362,7 @@ export function Phone({ state: s, dispatch }: { state: PhoneState; dispatch: Dis
                       aria-label={`Открыть заказ ${o.id}`}
                       onClick={() => dispatch({ type: 'select', id: o.id })}
                     >
+                      <div className="phone-feed-meta">Заказ №{index + 1}</div>
                       <OrderInfo order={o} />
                       <MoreVertical className="phone-more" size={15} />
                       {score.tier !== 'ordinary' && (
@@ -256,6 +372,11 @@ export function Phone({ state: s, dispatch }: { state: PhoneState; dispatch: Dis
                           <strong>{score.rate} ₽/ч</strong>
                         </div>
                       )}
+                      {o.bidResult === 'rejected' && (
+                        <p className="phone-feed-meta">
+                          Пассажир отклонил {o.bid} ₽. Попробуйте другую ставку.
+                        </p>
+                      )}
                       <div className="phone-feed-meta">
                         {o.pickupMin} мин до подачи · {o.tripKm} км поездка
                       </div>
@@ -263,7 +384,7 @@ export function Phone({ state: s, dispatch }: { state: PhoneState; dispatch: Dis
                   </article>
                 )
               })}
-              {!sorted.length && !active && (
+              {!sorted.length && !active && !pendingBid && (
                 <div className="phone-empty">
                   <Route size={32} />
                   <strong>
@@ -282,11 +403,15 @@ export function Phone({ state: s, dispatch }: { state: PhoneState; dispatch: Dis
               <strong>{s.gross} ₽</strong>
               <p>{s.rides} завершённых поездок</p>
               {s.orders
-                .filter((o) => o.status === 'done' || o.status === 'bid')
+                .filter((o) => o.status === 'done' || Boolean(o.bidResult))
                 .map((o) => (
                   <div key={o.id}>
                     <span>#{o.id}</span>
-                    <span>{o.status === 'done' ? `${o.price} ₽` : `Ставка ${o.bid} ₽ · ожидает`}</span>
+                    <span>
+                      {o.status === 'done'
+                        ? `${o.price} ₽`
+                        : `Ставка ${o.bid} ₽ · ${o.bidResult === 'accepted' ? 'согласована' : o.bidResult === 'rejected' ? 'отклонена' : o.bidResult === 'expired' ? 'истекла' : 'ожидает'}`}
+                    </span>
                   </div>
                 ))}
               <small>Демонстрация. Реальные платежи не выполняются.</small>

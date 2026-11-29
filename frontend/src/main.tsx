@@ -19,7 +19,7 @@ function Root() {
       {page === 'sandbox' ? (
         <App />
       ) : page === 'voice' ? (
-        <VoiceTestPage settingsPage={mode === '#voice-settings'} />
+        <VoiceTestPage settingsPage={mode === '#voice-settings'} logsPage={mode === '#voice-logs'} />
       ) : (
         <ExperimentApp />
       )}

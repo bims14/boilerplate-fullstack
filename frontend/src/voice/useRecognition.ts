@@ -70,6 +70,8 @@ export function useRecognition() {
       onEnd: (reason: string) => void
       onInterim?: (text: string) => void
       processedInput?: boolean
+      quietSilence?: boolean
+      continuous?: boolean
     },
   ) {
     if (current.current) return
@@ -81,13 +83,14 @@ export function useRecognition() {
     const r = new Constructor()
     current.current = r
     r.lang = 'ru-RU'
-    r.continuous = false
+    r.continuous = Boolean(options?.continuous)
     r.interimResults = true
     r.maxAlternatives = 1
     setStatus('requesting')
     setError('')
     setInterim('')
     let delivered = false
+    const finalResults = new Set<number>()
     r.onstart = () => {
       if (current.current === r) setStatus('listening')
     }
@@ -109,7 +112,11 @@ export function useRecognition() {
         'no-speech': 'Речь не обнаружена. Попробуйте ещё раз.',
         network: 'Сервис распознавания недоступен. Проверьте сеть.',
       }
-      setError(messages[event.error] ?? 'Не удалось распознать речь. Повторите или введите команду текстом.')
+      setError(
+        event.error === 'no-speech' && options?.quietSilence
+          ? ''
+          : (messages[event.error] ?? 'Не удалось распознать речь. Повторите или введите команду текстом.'),
+      )
       current.current = null
       releaseStream()
       setStatus('idle')
@@ -123,16 +130,21 @@ export function useRecognition() {
       if (current.current !== r || delivered) return
       let partial = ''
       for (let i = event.resultIndex; i < event.results.length; i++) {
+        if (current.current !== r) return
         const result = event.results[i]
-        if (result.isFinal && result[0].transcript.trim()) {
-          delivered = true
+        if (result.isFinal) {
+          if (finalResults.has(i) || !result[0].transcript.trim()) continue
+          finalResults.add(i)
           const text = result[0].transcript.trim()
           setInterim('')
-          r.stop()
+          if (!options?.continuous) {
+            delivered = true
+            r.stop()
+            onFinal(text)
+            return
+          }
           onFinal(text)
-          return
-        }
-        partial += result[0].transcript
+        } else partial += result[0].transcript
       }
       setInterim(partial)
       if (partial.trim()) options?.onInterim?.(partial.trim())

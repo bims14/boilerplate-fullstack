@@ -63,6 +63,7 @@ export function useSmartListening({
         },
         {
           processedInput: bargeIn && echoCancellation,
+          quietSilence: true,
           onInterim: () => {
             if (!live || finished || speechDone || !bargeIn || !duckSpeech) return
             handlers.duck?.(true)

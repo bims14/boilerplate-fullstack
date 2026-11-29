@@ -1,5 +1,44 @@
-import { ChevronLeft, Play, Volume2 } from 'lucide-react'
+import { ChevronLeft, Play, Volume2, Mic, SlidersHorizontal, ScrollText } from 'lucide-react'
+import type { PhoneSettings } from './model'
 import type { SpeechSettings } from './speech'
+export function BidTimingSettings({
+  settings,
+  onChange,
+}: {
+  settings: PhoneSettings
+  onChange: (s: Partial<PhoneSettings>) => void
+}) {
+  return (
+    <div>
+      <label className="voice-field">
+        Ответ пассажира: минимум, с
+        <input
+          type="number"
+          min="0.1"
+          max="30"
+          step="0.1"
+          value={settings.bidDelayMin}
+          onChange={(e) => onChange({ bidDelayMin: Number(e.target.value) })}
+        />
+      </label>
+      <label className="voice-field">
+        Ответ пассажира: максимум, с
+        <input
+          type="number"
+          min="0.1"
+          max="30"
+          step="0.1"
+          value={settings.bidDelayMax}
+          onChange={(e) => onChange({ bidDelayMax: Number(e.target.value) })}
+        />
+      </label>
+      <p className="voice-hint">
+        Для каждой новой ставки случайно выбирается задержка в этом диапазоне. Изменение настроек не меняет
+        уже ожидаемый ответ.
+      </p>
+    </div>
+  )
+}
 export function SpeechSpeed({ rate, onChange }: { rate: number; onChange: (rate: number) => void }) {
   return (
     <label className="speech-select">
@@ -29,6 +68,7 @@ export function SmartNotificationControls({
           ['duckSpeech', 'Приглушать озвучку при речи'],
           ['shortAnnouncement', 'Короткое объявление'],
           ['echoCancellation', 'Эхоподавление микрофона'],
+          ['wakeWordEnabled', 'Кодовое слово «эдик» в ленте'],
         ] as const
       ).map(([key, title]) => (
         <label className="speech-toggle" key={key}>
@@ -39,20 +79,25 @@ export function SmartNotificationControls({
             type="checkbox"
             role="switch"
             checked={s[key]}
-            disabled={(key === 'duckSpeech' || key === 'echoCancellation') && !s.bargeIn}
+            disabled={key === 'duckSpeech' && !s.bargeIn}
             onChange={() => onChange({ ...s, [key]: !s[key] })}
           />
         </label>
       ))}
       <p className="voice-hint">
-        Коротко: цена, подача и время, если включены. В режиме перебивания комментарий не озвучивается. При
-        распознавании речи MP3 приглушается, браузерный голос приостанавливается. Для динамика включите
-        эхоподавление; результат зависит от браузера и устройства. С гарнитурой его можно отключить.
+        Кодовое слово требует фонового доступа к микрофону и может передавать звук сервису распознавания
+        браузера. После «эдик» есть 10 секунд для команды: «выбери первый заказ» или «повысь на 50 рублей на
+        первый заказ». Скрытие вкладки приостанавливает прослушивание. Коротко: цена, подача и время, если
+        включены. В режиме перебивания комментарий не озвучивается. При распознавании речи MP3 приглушается,
+        браузерный голос приостанавливается. Для динамика включите эхоподавление; результат зависит от
+        браузера и устройства. С гарнитурой его можно отключить.
       </p>
     </div>
   )
 }
 export function VoiceSettings({
+  bidSettings,
+  onBidSettings,
   settings: s,
   onChange,
   onPreview,
@@ -60,6 +105,8 @@ export function VoiceSettings({
   error,
   latency,
 }: {
+  bidSettings: PhoneSettings
+  onBidSettings: (s: Partial<PhoneSettings>) => void
   settings: SpeechSettings
   onChange: (s: SpeechSettings) => void
   onPreview: () => void
@@ -87,44 +134,58 @@ export function VoiceSettings({
     { key: 'results', title: 'Результаты действий', description: 'Принятие, ставка и завершение' },
   ]
   const toggle = (key: keyof SpeechSettings) => onChange({ ...s, [key]: !s[key] })
+  const numericFields: { key: keyof PhoneSettings; title: string; step: number }[] = [
+    { key: 'minPrice', title: 'Минимальная цена заказа, ₽', step: 50 },
+    { key: 'maxPickup', title: 'Максимальная подача, км · 0 — без ограничения', step: 0.1 },
+    { key: 'nearbyKm', title: 'Смарт-уведомление рядом, до км · 0 — выключить', step: 0.1 },
+    { key: 'goodRate', title: 'Выгодный заказ, от ₽/ч', step: 100 },
+    { key: 'greatRate', title: 'Модальное окно, от ₽/ч', step: 100 },
+    { key: 'costPerKm', title: 'Расходы, ₽/км', step: 1 },
+    { key: 'commission', title: 'Комиссия, %', step: 1 },
+  ]
   return (
     <main className="voice-settings-page">
       <div className="voice-page-title">
         <div>
-          <div className="eyebrow">НАСТРОЙКИ ПОМОЩНИКА</div>
-          <h1>Говорить только о важном</h1>
-          <p>Настройте, что слышит водитель перед выбором заказа.</p>
+          <div className="eyebrow">СМАРТ-УВЕДОМЛЕНИЯ</div>
+          <h1>Все настройки</h1>
+          <p>Голосовое управление, озвучка и параметры симуляции в одном месте.</p>
         </div>
-        <a href="#voice" className="secondary">
-          <ChevronLeft size={16} />К смарт-уведомлениям
-        </a>
+        <nav className="voice-section-nav" aria-label="Разделы смарт-уведомлений">
+          <a href="#voice" className="secondary">
+            <ChevronLeft size={16} />К тестированию
+          </a>
+          <a href="#voice-logs" className="secondary">
+            <ScrollText size={16} />
+            Журнал и диагностика
+          </a>
+        </nav>
       </div>
-      <div className="voice-settings-layout">
-        <section className="voice-settings-phone panel">
-          <h2>
-            <Volume2 size={19} />
-            Голосовой ИИ
+      <p className="voice-hint">
+        Изменения применяются сразу. Возврат к тесту сохраняет текущие заказы и журнал.
+      </p>
+      <div className="voice-settings-grid">
+        <section className="voice-settings-card panel" aria-labelledby="voice-control-settings">
+          <h2 id="voice-control-settings">
+            <Mic size={20} />
+            Голосовое управление
           </h2>
           <label className="speech-master">
             <strong>Включить помощника</strong>
             <input type="checkbox" role="switch" checked={s.enabled} onChange={() => toggle('enabled')} />
           </label>
-          <h3>Что озвучивать в новом заказе</h3>
-          <p>Выберите, что важно услышать перед ставкой.</p>
-          {fields.map((f) => (
-            <label key={f.key} className="speech-toggle">
-              <span>
-                <strong>{f.title}</strong>
-                <small>{f.description}</small>
-              </span>
-              <input
-                type="checkbox"
-                role="switch"
-                checked={Boolean(s[f.key])}
-                onChange={() => toggle(f.key)}
-              />
-            </label>
-          ))}
+          <label className="speech-toggle">
+            <span>
+              <strong>Управление заказами голосом</strong>
+              <small>Принимать, пропускать и отправлять ставки</small>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={s.voiceControl}
+              onChange={() => toggle('voiceControl')}
+            />
+          </label>
           <label className="speech-select">
             Режим микрофона
             <select
@@ -138,8 +199,39 @@ export function VoiceSettings({
             </select>
           </label>
           <SmartNotificationControls settings={s} onChange={onChange} />
+          <details className="voice-settings-help">
+            <summary>Как включается микрофон</summary>
+            <p>
+              Кодовые слова требуют фонового микрофона. При скрытии вкладки прослушивание останавливается. У
+              смарт-уведомления приоритет; во время торгов и активной поездки фон выключен. Распознавание
+              может использовать сервис браузера.
+            </p>
+          </details>
+        </section>
+        <section className="voice-settings-card panel" aria-labelledby="voice-speech-settings">
+          <h2 id="voice-speech-settings">
+            <Volume2 size={20} />
+            Озвучка
+          </h2>
           <SpeechSpeed rate={s.rate} onChange={(rate) => onChange({ ...s, rate })} />
-          <h3>Как говорить</h3>
+          <h3>Что читать в заказе</h3>
+          {fields
+            .filter((f) => f.key !== 'voiceControl')
+            .map((f) => (
+              <label key={f.key} className="speech-toggle">
+                <span>
+                  <strong>{f.title}</strong>
+                  <small>{f.description}</small>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={Boolean(s[f.key])}
+                  onChange={() => toggle(f.key)}
+                />
+              </label>
+            ))}
+          <h3>Подробность</h3>
           <div className="speech-segments">
             {(['brief', 'full'] as const).map((mode) => (
               <button key={mode} aria-pressed={s.mode === mode} onClick={() => onChange({ ...s, mode })}>
@@ -182,7 +274,7 @@ export function VoiceSettings({
             Прослушать пример
           </button>
           <div className="speech-example">
-            <strong>Пример с выбранными полями</strong>
+            <strong>Текст объявления</strong>
             <p>{preview || 'Все поля выключены — голосовые предложения отключены.'}</p>
           </div>
           {error && (
@@ -190,62 +282,44 @@ export function VoiceSettings({
               {error}
             </p>
           )}
-          {latency !== null && (
-            <p className="voice-hint">До начала звука: {latency} мс. Цель — меньше 500 мс.</p>
-          )}
-          <p className="voice-settings-saved">Изменения сохраняются автоматически в этом браузере</p>
+          {latency !== null && <p className="voice-hint">До начала звука: {latency} мс.</p>}
+          <p className="voice-hint">Облачная озвучка оплачивается из баланса RouterAI.</p>
         </section>
-        <aside className="voice-settings-notes">
-          <article className="panel">
-            <h2>Озвучка не меняет фильтры</h2>
-            <p>
-              Настройки этой страницы влияют только на речь. Минимальная цена, расходы и подача находятся в
-              параметрах заказов на странице теста.
-            </p>
-          </article>
-          <article className="panel">
-            <h2>Коротко или подробно</h2>
-            <p>
-              В кратком режиме произносим начало адреса. В подробном — весь адрес и включённые детали.
-              Выключенные поля не возвращаются в речь.
-            </p>
-          </article>
-          <article className="panel">
-            <h2>Быстрый ответ</h2>
-            <p>
-              Типовые команды разбираются локально, без LLM и сетевого запроса. Озвучка подготовленных реплик
-              берётся из кэша. Для новых реплик облачная генерация может занять больше 500 мс.
-            </p>
-            <p>
-              Выбрана русская модель{' '}
-              <a
-                href="https://routerai.ru/models/elevenlabs/eleven-flash-v2.5"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Eleven Flash v2.5
-              </a>
-              , голос George. Облачная озвучка оплачивается из баланса RouterAI.
-            </p>
-          </article>
-          <article className="panel">
-            <h2>Явное управление микрофоном</h2>
-            <p>
-              По умолчанию запись начинается по кнопке. Во втором режиме микрофон включается только для
-              открытого смарт-уведомления и выключается при его закрытии, принятии или через 15 секунд
-              реального времени. Обычное открытие карточки не включает запись. При включённом перебивании
-              можно ответить во время объявления; при выключенном микрофон ждёт окончания озвучки. Браузер
-              запросит доступ при первом использовании; распознавание может использовать сервис браузера.
-            </p>
-          </article>
-          <article className="panel">
-            <h2>Пример ничего не отправляет</h2>
-            <p>
-              Прослушивание примера не принимает заказ и не отправляет ставку. При выключении всех полей
-              пример пустой и не озвучивается.
-            </p>
-          </article>
-        </aside>
+        <section className="voice-settings-card panel" aria-labelledby="voice-order-settings">
+          <h2 id="voice-order-settings">
+            <SlidersHorizontal size={20} />
+            Заказы и симуляция
+          </h2>
+          <div className="voice-order-settings-grid">
+            {numericFields.map(({ key, title, step }) => (
+              <label className="voice-field" key={key}>
+                {title}
+                <input
+                  type="number"
+                  min="0"
+                  max={key === 'commission' ? 70 : undefined}
+                  step={step}
+                  value={key === 'commission' ? Math.round(bidSettings[key] * 100) : bidSettings[key]}
+                  onChange={(e) =>
+                    onBidSettings({ [key]: Number(e.target.value) / (key === 'commission' ? 100 : 1) })
+                  }
+                />
+              </label>
+            ))}
+          </div>
+          <button className="secondary" onClick={() => onBidSettings({ minPrice: 0, maxPickup: 0 })}>
+            Сбросить фильтры
+          </button>
+          <p className="voice-hint">
+            Фильтры меняют ленту. Пороги дохода учитывают цену, комиссию, расходы, подачу и время поездки.
+          </p>
+          <h3>Торги с пассажиром</h3>
+          <BidTimingSettings settings={bidSettings} onChange={onBidSettings} />
+          <p className="voice-hint">
+            Небольшая надбавка принимается чаще: +5% ≈ 90%, +20% ≈ 55%. Это синтетическая модель. Шанс
+            согласия и результат видны в заказе и журнале.
+          </p>
+        </section>
       </div>
     </main>
   )

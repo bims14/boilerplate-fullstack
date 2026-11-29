@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { estimate, initialPhone, phoneReducer, visibleOrders } from './model'
+import {
+  estimate,
+  initialPhone,
+  phoneReducer,
+  visibleOrders,
+  bidAcceptanceChance,
+  sampleBidDelay,
+} from './model'
 import { describeOrder, describeSmartOrder, parseFastCommand, speechDefaults } from './speech'
 describe('phone order simulator', () => {
   it('highlights a profitable order and automatically opens only exceptional offers', () => {
@@ -44,17 +51,27 @@ describe('phone order simulator', () => {
       }),
     ).toBe(reset)
   })
-  it('does not count counteroffers as won trips, and pays accepted orders only on completion', () => {
+  it('counts a negotiated fare only after passenger consent and trip completion', () => {
     const s = initialPhone(),
-      id = s.orders[0].id,
-      bid = phoneReducer(s, { type: 'bid', id, price: 400 })
+      id = s.orders[0].id
+    const bid = phoneReducer(s, { type: 'bid', id, price: 400 })
     expect(bid.orders[0].bid).toBe(400)
     expect(bid.gross).toBe(0)
     expect(bid.activeId).toBeUndefined()
-    const accepted = phoneReducer(s, { type: 'accept', id }),
-      done = phoneReducer(accepted, { type: 'complete' })
-    expect(done.gross).toBe(250)
-    expect(phoneReducer(done, { type: 'complete' }).gross).toBe(250)
+    expect(phoneReducer(bid, { type: 'accept', id }).activeId).toBeUndefined()
+    const accepted = phoneReducer(bid, {
+      type: 'bid-result',
+      id,
+      generation: s.generation,
+      attempt: 1,
+      roll: 0,
+    })
+    expect(accepted.activeId).toBe(id)
+    expect(accepted.orders[0].price).toBe(400)
+    expect(accepted.gross).toBe(0)
+    const done = phoneReducer(accepted, { type: 'complete' })
+    expect(done.gross).toBe(400)
+    expect(phoneReducer(done, { type: 'complete' }).gross).toBe(400)
   })
   it('does not accept another order while already busy', () => {
     const s = initialPhone(),
@@ -240,4 +257,147 @@ it('keeps the short announcement concise and excludes comments from interruptibl
   expect(
     describeSmartOrder(order, { ...speechDefaults, price: false, pickup: false, duration: false }, true),
   ).toBe('')
+})
+
+describe('passenger bid simulation', () => {
+  const command = (s: ReturnType<typeof initialPhone>, text: string) =>
+    phoneReducer(s, {
+      type: 'command',
+      text,
+      orderId: s.focusId,
+      generation: s.generation,
+      intent: parseFastCommand(text),
+    })
+  it('makes small increases substantially more likely to be accepted', () => {
+    const prices = [250, 263, 275, 300, 350, 500]
+    const chances = prices.map((p) => bidAcceptanceChance(250, p))
+    for (let i = 1; i < chances.length; i++) expect(chances[i]).toBeLessThan(chances[i - 1])
+    expect(bidAcceptanceChance(250, 275)).toBeCloseTo(0.8)
+    expect(bidAcceptanceChance(250, 300)).toBeCloseTo(0.55)
+  })
+  it.each([
+    ['Повысь цену на пять процентов', 263],
+    ['Подними на 10%', 275],
+    ['Добавь пятьдесят рублей', 300],
+    ['Подними цену до 400 рублей', 400],
+    ['Ставь одну тысячу двести', 1200],
+  ])('submits %s as %s rubles without accepting immediately', (text, price) => {
+    const s = command(initialPhone(), String(text))
+    expect(s.orders[0].status).toBe('bid')
+    expect(s.orders[0].bid).toBe(price)
+    expect(s.orders[0].bidResult).toBe('pending')
+    expect(s.activeId).toBeUndefined()
+  })
+  it('returns rejected offers to the feed for a retry and ignores stale responses', () => {
+    let s = command(initialPhone(), 'повысь на 10 процентов')
+    const id = s.orders[0].id
+    s = phoneReducer(s, { type: 'bid-result', id, generation: s.generation, attempt: 1, roll: 0.99 })
+    expect(s.orders[0].status).toBe('feed')
+    expect(s.orders[0].bidResult).toBe('rejected')
+    expect(s.orders[0].price).toBe(250)
+    expect(s.gross).toBe(0)
+    s = command(s, 'добавь 25 рублей')
+    expect(s.orders[0].bid).toBe(300)
+    expect(s.orders[0].bidAttempt).toBe(2)
+    expect(phoneReducer(s, { type: 'bid-result', id, generation: s.generation, attempt: 1, roll: 0 })).toBe(s)
+    const reset = phoneReducer(s, { type: 'reset' })
+    expect(
+      phoneReducer(reset, { type: 'bid-result', id, generation: s.generation, attempt: 2, roll: 0 }),
+    ).toBe(reset)
+  })
+  it('does not accept an expired bid or allow another negotiation while awaiting a response', () => {
+    let s = command(initialPhone(), 'ставь 300')
+    const other = s.orders[1].id
+    expect(phoneReducer(s, { type: 'bid', id: other, price: 450 }).orders[1].status).toBe('feed')
+    s.time = s.orders[0].expires
+    s = phoneReducer(s, {
+      type: 'bid-result',
+      id: s.orders[0].id,
+      generation: s.generation,
+      attempt: 1,
+      roll: 0,
+    })
+    expect(s.orders[0].bidResult).toBe('expired')
+    expect(s.activeId).toBeUndefined()
+  })
+})
+
+it('rejects negative or below-original bid amounts without submitting a negotiation', () => {
+  const s = initialPhone()
+  for (const text of ['ставь -300', 'добавь -50 рублей', 'ставь 200']) {
+    const next = phoneReducer(s, {
+      type: 'command',
+      text,
+      orderId: s.focusId,
+      generation: s.generation,
+      intent: parseFastCommand(text),
+    })
+    expect(next.orders[0].status).toBe('feed')
+    expect(next.orders[0].bid).toBeUndefined()
+  }
+})
+
+describe('negotiation timing and modal lifecycle', () => {
+  it('samples the configured delay once and keeps the offer open until the reply', () => {
+    expect(sampleBidDelay(1, 3, 0)).toBe(1000)
+    expect(sampleBidDelay(1, 3, 1)).toBe(3000)
+    let s = phoneReducer(initialPhone(), { type: 'inject', kind: 'nearby' })
+    const id = s.modalId!
+    s = phoneReducer(s, { type: 'bid', id, price: 275, bidDelayRoll: 0.25 })
+    expect(s.modalId).toBe(id)
+    expect(s.orders[2].bidDelayMs).toBe(1500)
+    expect(phoneReducer(s, { type: 'close', id, generation: s.generation, automatic: true })).toBe(s)
+    s = phoneReducer(s, { type: 'settings', settings: { bidDelayMin: 5, bidDelayMax: 6 } })
+    expect(s.orders[2].bidDelayMs).toBe(1500)
+    s = phoneReducer(s, { type: 'bid-result', id, generation: s.generation, attempt: 1, roll: 0.99 })
+    expect(s.modalId).toBe(id)
+    expect(s.modalUntil).toBe(s.time + 8)
+    s = phoneReducer(s, { type: 'bid', id, price: 260, bidDelayRoll: 0.5 })
+    expect(s.orders[2].bidDelayMs).toBe(5500)
+    s = phoneReducer(s, { type: 'bid-result', id, generation: s.generation, attempt: 2, roll: 0 })
+    expect(s.modalId).toBeUndefined()
+    expect(s.activeId).toBe(id)
+  })
+  it.each([
+    ['выбери первый заказ', 'select', 1],
+    ['открой второй заказ', 'select', 2],
+    ['повысь на 50 рублей на первый заказ', 'bid', 1],
+    ['ставь 500 на второй заказ', 'bid', 2],
+  ])('parses an explicit feed position: %s', (text, kind, orderIndex) => {
+    expect(parseFastCommand(String(text))).toMatchObject({ kind, orderIndex })
+  })
+})
+it.each(['возьми первый заказ', 'прими первый заказ'])('accepts the exact spoken phrase: %s', (text) => {
+  expect(parseFastCommand(text)).toMatchObject({ kind: 'accept', orderIndex: 1 })
+})
+it('interprets a ruble increase without a unit or second preposition', () => {
+  expect(parseFastCommand('повысь на 50 первый заказ')).toMatchObject({
+    kind: 'bid',
+    orderIndex: 1,
+    bidChange: { unit: 'rubles', value: 50 },
+  })
+})
+
+it.each(['на 50 руб первый заказ', 'на пятьдесят рублей на первый заказ'])(
+  'understands the truncated transcript: %s',
+  (text) => {
+    expect(parseFastCommand(text)).toMatchObject({
+      kind: 'bid',
+      orderIndex: 1,
+      bidChange: { unit: 'rubles', value: 50 },
+    })
+  },
+)
+
+it.each([
+  'Повысь первый заказ на 50 руб',
+  'Повысь заказ на 50 руб первый',
+  'Повысь на 50 руб первый заказ',
+  'Повысь второй заказ на пятьдесят рублей',
+])('understands flexible placement of the order target: %s', (text) => {
+  expect(parseFastCommand(text)).toMatchObject({
+    kind: 'bid',
+    orderIndex: text.includes('второй') ? 2 : 1,
+    bidChange: { unit: 'rubles', value: 50 },
+  })
 })
