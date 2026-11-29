@@ -74,3 +74,20 @@ clean: ## Stop everything and delete volumes
 .PHONY: sandbox
 sandbox: ## Run the CSV sandbox API without Postgres or Redis (frontend: npm run dev)
 	cd backend && HTTP_ADDR="$${HTTP_ADDR:-127.0.0.1:18080}" go run ./cmd/sandbox
+
+DEPLOY_HOST ?= ubuntuuser@195.208.93.38
+DEPLOY_PATH ?= /home/ubuntuuser/boilerplate-fullstack
+DEPLOY_KEY ?= $(HOME)/.ssh/hsvds
+DEPLOY_BUILD_ENV ?= .env.nginx.example
+DEPLOY = bash deploy/nginx/update.sh "$(DEPLOY_HOST)" "$(DEPLOY_PATH)" "$(DEPLOY_KEY)" "$(DEPLOY_BUILD_ENV)"
+
+.PHONY: deploy deploy-api deploy-frontend
+
+deploy: ## Build Drivee Lab locally and update the VM
+	$(DEPLOY) api frontend
+
+deploy-api: ## Rebuild and publish only the sandbox API image
+	$(DEPLOY) api
+
+deploy-frontend: ## Rebuild and publish only the frontend image
+	$(DEPLOY) frontend
