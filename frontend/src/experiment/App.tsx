@@ -55,11 +55,13 @@ export function ExperimentApp() {
   const [shifts, setShifts] = useState<Shift[]>([]),
     [id, setId] = useState(''),
     [scenario, setScenario] = useState<Scenario | null>(null),
-    [error, setError] = useState(''),
-    [attempt, setAttempt] = useState(0)
+    [catalogError, setCatalogError] = useState(''),
+    [catalogAttempt, setCatalogAttempt] = useState(0),
+    [scenarioError, setScenarioError] = useState(''),
+    [scenarioAttempt, setScenarioAttempt] = useState(0)
   useEffect(() => {
     const c = new AbortController()
-    setError('')
+    setCatalogError('')
     getJSON<Shift[]>('/api/v1/simulation/experiments/shifts', c.signal)
       .then((list) => {
         if (!list.length) throw new Error('Нет смен для эксперимента')
@@ -67,24 +69,26 @@ export function ExperimentApp() {
         setId((old) => old || list[0].id)
       })
       .catch((e: Error) => {
-        if (!c.signal.aborted) setError(e.message)
+        if (!c.signal.aborted) setCatalogError(e.message)
       })
     return () => c.abort()
-  }, [attempt])
+  }, [catalogAttempt])
   useEffect(() => {
     if (!id) return
     const c = new AbortController()
     setScenario(null)
-    setError('')
+    setScenarioError('')
     getJSON<Scenario>(`/api/v1/simulation/experiments/scenario?shift_id=${encodeURIComponent(id)}`, c.signal)
       .then(setScenario)
       .catch((e: Error) => {
-        if (!c.signal.aborted) setError(e.message)
+        if (!c.signal.aborted) setScenarioError(e.message)
       })
     return () => c.abort()
-  }, [id, attempt])
+  }, [id, scenarioAttempt])
+  const error = catalogError || scenarioError
   return (
     <div className="lab-app">
+      {shifts.length > 0 && <ShiftPicker shifts={shifts} id={id} onShift={setId} />}
       {!scenario ? (
         <div className="lab-loading">
           {error ? (
@@ -92,24 +96,101 @@ export function ExperimentApp() {
               <Info size={32} />
               <h1>Не удалось загрузить смену</h1>
               <p role="alert">{error}</p>
-              <p>
-                Запустите актуальный API: <code>make sandbox</code>
-              </p>
-              <button className="primary" onClick={() => setAttempt(attempt + 1)}>
+              <button
+                className="primary"
+                onClick={() =>
+                  catalogError ? setCatalogAttempt((n) => n + 1) : setScenarioAttempt((n) => n + 1)
+                }
+              >
                 Повторить
               </button>
             </>
           ) : (
             <>
               <LoaderCircle className="spin" size={32} />
-              <h1>Собираем историческую смену</h1>
-              <p>Читаем поток CSV и восстанавливаем ставки, поездки и рынок…</p>
+              <h1>{id ? 'Собираем историческую смену' : 'Загружаем каталог смен'}</h1>
             </>
           )}
         </div>
       ) : (
-        <Laboratory key={scenario.shift.id} scenario={scenario} shifts={shifts} onShift={setId} />
+        <Laboratory key={scenario.shift.id} scenario={scenario} />
       )}
+    </div>
+  )
+}
+const shiftsPerPage = 25
+function ShiftPicker({
+  shifts,
+  id,
+  onShift,
+}: {
+  shifts: Shift[]
+  id: string
+  onShift: (id: string) => void
+}) {
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(0)
+  const matches = useMemo(() => {
+    const term = query.trim()
+    return term ? shifts.filter((shift) => shift.id.includes(term) || shift.driver.includes(term)) : shifts
+  }, [shifts, query])
+  const pages = Math.max(1, Math.ceil(matches.length / shiftsPerPage))
+  const currentPage = Math.min(page, pages - 1)
+  const visible = matches.slice(currentPage * shiftsPerPage, (currentPage + 1) * shiftsPerPage)
+  const selected = visible.some((shift) => shift.id === id)
+
+  return (
+    <div className="lab-picker-shell">
+      <section className="lab-picker panel" aria-label="Каталог смен">
+        <label>
+          Поиск по ID смены или водителя
+          <input
+            type="search"
+            inputMode="numeric"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setPage(0)
+            }}
+          />
+        </label>
+        <label>
+          Историческая смена
+          <select
+            value={selected ? id : ''}
+            onChange={(event) => onShift(event.target.value)}
+            disabled={!visible.length}
+          >
+            <option value="" disabled>
+              {visible.length ? 'Выберите смену' : 'Смены не найдены'}
+            </option>
+            {visible.map((shift) => (
+              <option key={shift.id} value={shift.id}>
+                Смена {shift.id} · водитель {shift.driver} · {shift.start.slice(0, 10)} · поездок: {shift.rides}
+              </option>
+            ))}
+          </select>
+        </label>
+        <nav className="lab-picker-pages" aria-label="Страницы каталога смен">
+          <button
+            className="secondary"
+            disabled={currentPage === 0}
+            onClick={() => setPage(currentPage - 1)}
+          >
+            Назад
+          </button>
+          <span aria-live="polite">
+            {currentPage + 1} из {pages.toLocaleString('ru-RU')} · смен: {matches.length.toLocaleString('ru-RU')}
+          </span>
+          <button
+            className="secondary"
+            disabled={currentPage + 1 >= pages}
+            onClick={() => setPage(currentPage + 1)}
+          >
+            Вперёд
+          </button>
+        </nav>
+      </section>
     </div>
   )
 }
@@ -376,15 +457,7 @@ function Lane({
     </article>
   )
 }
-function Laboratory({
-  scenario: s,
-  shifts,
-  onShift,
-}: {
-  scenario: Scenario
-  shifts: Shift[]
-  onShift: (id: string) => void
-}) {
+function Laboratory({ scenario: s }: { scenario: Scenario }) {
   const [state, dispatch] = useReducer(
     (e: Experiment, a: Parameters<typeof labReducer>[1]) => labReducer(e, a, s),
     s,
@@ -491,20 +564,7 @@ function Laboratory({
         </div>
       </div>
       <section className="lab-scenario panel">
-        <label>
-          Историческая смена
-          <select
-            aria-label="Историческая смена"
-            value={s.shift.id}
-            onChange={(e) => onShift(e.target.value)}
-          >
-            {shifts.map((shift) => (
-              <option key={shift.id} value={shift.id}>
-                Водитель {shift.driver} · смена {shift.id} · {shift.rides} поездок
-              </option>
-            ))}
-          </select>
-        </label>
+        <div>Смена {s.shift.id} · водитель {s.shift.driver}</div>
         <div>
           <Clock3 size={16} />
           <span>

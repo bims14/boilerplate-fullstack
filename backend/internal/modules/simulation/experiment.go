@@ -114,52 +114,36 @@ func streamTable(dir, name string, visit func(row) (bool, error)) (Source, error
 		}
 	}
 }
+const demoShiftID = "56726"
+
 func LoadShifts(dir string) ([]Shift, error) {
 	shifts := []Shift{}
-	var first time.Time
 	_, err := streamTable(dir, "shifts", func(r row) (bool, error) {
-		start, e := timestamp(r["shift_start"])
-		if e != nil {
+		if _, e := timestamp(r["shift_start"]); e != nil {
 			return false, e
 		}
-		end, e := timestamp(r["shift_end"])
-		if e != nil {
+		if _, e := timestamp(r["shift_end"]); e != nil {
 			return false, e
 		}
-		if first.IsZero() || start.Before(first) {
-			first = start
-		}
-		duration := end.Sub(start)
-		if duration >= time.Hour && duration <= 150*time.Minute && integer(r, "rides") >= 2 {
-			shifts = append(shifts, Shift{r["shift_id"], r["driver_id"], r["shift_start"], r["shift_end"], integer(r, "rides"), number(r, "earnings")})
-		}
+		shifts = append(shifts, Shift{r["shift_id"], r["driver_id"], r["shift_start"], r["shift_end"], integer(r, "rides"), number(r, "earnings")})
 		return false, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	// A compact catalogue of early complete shifts keeps the first experiment fast.
+	if len(shifts) == 0 {
+		return nil, errors.New("shifts.csv не содержит смен")
+	}
 	sort.Slice(shifts, func(i, j int) bool {
+		if (shifts[i].ID == demoShiftID) != (shifts[j].ID == demoShiftID) {
+			return shifts[i].ID == demoShiftID
+		}
 		if shifts[i].Start != shifts[j].Start {
 			return shifts[i].Start < shifts[j].Start
 		}
 		return shifts[i].ID < shifts[j].ID
 	})
-	early := []Shift{}
-	for _, s := range shifts {
-		at, _ := timestamp(s.Start)
-		if at.Sub(first) <= 5*time.Minute {
-			early = append(early, s)
-		}
-	}
-	if len(early) == 0 {
-		return nil, fmt.Errorf("no complete 60–150 minute shifts in the opening five minutes")
-	}
-	sort.SliceStable(early, func(i, j int) bool { return early[i].Rides > early[j].Rides })
-	if len(early) > 12 {
-		early = early[:12]
-	}
-	return early, nil
+	return shifts, nil
 }
 
 func LoadExperiment(dir string, shift Shift) (*ExperimentScenario, error) {
@@ -310,8 +294,11 @@ func LoadExperiment(dir string, shift Shift) (*ExperimentScenario, error) {
 		d.Zones = append(d.Zones, z)
 	}
 	sort.Slice(d.Zones, func(i, j int) bool { a, _ := strconv.Atoi(d.Zones[i]); b, _ := strconv.Atoi(d.Zones[j]); return a < b })
+	if d.InitialZone == "" {
+		return nil, errors.New("Для этой смены нет начальной зоны в снимках ленты и уведомлениях")
+	}
 	if !zones[d.InitialZone] {
-		return nil, fmt.Errorf("initial zone %q has no distance matrix entry", d.InitialZone)
+		return nil, fmt.Errorf("Для начальной зоны %s нет данных о расстояниях", d.InitialZone)
 	}
 	for _, o := range d.Orders {
 		if !zones[o.From] || !zones[o.To] {
@@ -319,9 +306,6 @@ func LoadExperiment(dir string, shift Shift) (*ExperimentScenario, error) {
 		}
 	}
 	sort.Slice(d.Orders, func(i, j int) bool { return d.Orders[i].At < d.Orders[j].At })
-	if len(d.Orders) == 0 || len(d.Bids) == 0 {
-		return nil, fmt.Errorf("shift has no market orders or historical bids")
-	}
 	return d, nil
 }
 
