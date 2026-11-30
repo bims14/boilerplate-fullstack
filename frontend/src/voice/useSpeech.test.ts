@@ -51,7 +51,11 @@ it('never plays a late response after an offer closes and pauses the previous pl
     await pending
   })
   expect(players).toHaveLength(0)
-  // The same cached audio is allowed only by an explicit new playback request.
+  // An aborted request must be fetched again, even if a transport delivers late.
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => response),
+  )
   await act(async () => {
     await result.current.speak('Первый заказ', speechDefaults)
   })
@@ -145,4 +149,98 @@ it('finishes browser synthesis on utterance end and reports a failed TTS request
   expect(failed).toHaveBeenCalledOnce()
   expect(result.current.error).toBe('Offline')
   unmount()
+})
+
+it('sends the selected model and isolates playback and prewarm caches by model', async () => {
+  vi.stubGlobal('Audio', FakeAudio)
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:demo')
+      static revokeObjectURL = vi.fn()
+    },
+  )
+  const fetchAudio = vi.fn(async (_url: string, _options: RequestInit) => ({
+    ok: true,
+    blob: async () => new Blob(['audio']),
+  }))
+  vi.stubGlobal('fetch', fetchAudio)
+  const { result } = renderHook(() => useSpeech())
+  const gemini = { ...speechDefaults, model: 'google/gemini-3.1-flash-tts-preview' as const }
+  const grok = { ...speechDefaults, model: 'x-ai/grok-voice-tts-1.0' as const }
+  await act(async () => {
+    await result.current.prewarm(['Привет'], gemini)
+  })
+  await act(async () => {
+    await result.current.speak('Привет', gemini)
+  })
+  expect(fetchAudio).toHaveBeenCalledTimes(1)
+  await act(async () => {
+    await result.current.speak('Привет', grok)
+  })
+  expect(fetchAudio).toHaveBeenCalledTimes(2)
+  expect(JSON.parse(fetchAudio.mock.calls[1][1].body as string)).toEqual({
+    text: 'Привет',
+    model: grok.model,
+  })
+})
+
+it('holds a still-loading TTS response and resumes the same player without restarting the text', async () => {
+  vi.stubGlobal('Audio', FakeAudio)
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:demo')
+      static revokeObjectURL = vi.fn()
+    },
+  )
+  let deliver!: (value: unknown) => void
+  let signal: AbortSignal | undefined
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_url, options) => {
+      signal = options.signal
+      return new Promise((resolve) => {
+        deliver = resolve
+      })
+    }),
+  )
+  const { result } = renderHook(() => useSpeech())
+  let speaking!: Promise<void>
+  act(() => {
+    speaking = result.current.speak('Заказ рядом', speechDefaults)
+  })
+  act(() => result.current.pause())
+  await act(async () => {
+    deliver({ ok: true, blob: async () => new Blob(['audio']) })
+    await speaking
+  })
+  expect(players).toHaveLength(1)
+  expect(players[0].play).not.toHaveBeenCalled()
+  await act(async () => result.current.resume())
+  expect(players[0].play).toHaveBeenCalledOnce()
+  act(() => result.current.pause())
+  expect(players[0].pause).toHaveBeenCalledOnce()
+  await act(async () => result.current.resume())
+  expect(players).toHaveLength(1)
+  expect(signal?.aborted).toBe(false)
+})
+
+it('recognizes its own spoken reply when STT spells out numbers and currency', async () => {
+  vi.stubGlobal('Audio', FakeAudio)
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:demo')
+      static revokeObjectURL = vi.fn()
+    },
+  )
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({ ok: true, blob: async () => new Blob(['audio']) })),
+  )
+  const { result } = renderHook(() => useSpeech())
+  await act(async () => result.current.speak('Цена от 300 рублей. Подача до 2 километров.', speechDefaults))
+  expect(result.current.isAssistantTranscript('Цена от трёхсот рублей подача до двух километров')).toBe(true)
+  expect(result.current.isAssistantTranscript('Дима повысь на пятьдесят рублей')).toBe(false)
 })

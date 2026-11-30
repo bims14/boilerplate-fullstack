@@ -111,6 +111,7 @@ export interface PhoneState {
   running: boolean
   sequence: number
   generation: number
+  appliedVoiceCommands: string[]
   orders: PhoneOrder[]
   modalId?: string
   modalUntil?: number
@@ -294,6 +295,7 @@ export function initialPhone(generation = 0): PhoneState {
     running: false,
     sequence: 0,
     generation,
+    appliedVoiceCommands: [],
     orders: [],
     phase: 'idle',
     until: 0,
@@ -330,6 +332,8 @@ export type PhoneAction =
       generation: number
       intent: PhoneCommandIntent
       smartOnly?: boolean
+      commandId?: string
+      expectedRevision?: number
       bidDelayRoll?: number
     }
 function act(
@@ -444,7 +448,25 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
   )
     return state
   if (a.type === 'command' && a.generation !== state.generation) return state
-  if (a.type === 'command' && a.smartOnly && (state.modalId !== a.orderId || state.modalUntil === undefined))
+  if (a.type === 'command' && a.commandId) {
+    const order = state.orders.find((o) => o.id === a.orderId)
+    if (
+      state.appliedVoiceCommands.includes(a.commandId) ||
+      !order ||
+      order.status !== 'feed' ||
+      order.expires <= state.time ||
+      state.activeId ||
+      state.orders.some((o) => o.status === 'bid') ||
+      a.expectedRevision !== (order.bidAttempt ?? 0) ||
+      !estimate(order, state.settings).fits
+    )
+      return state
+  }
+  if (
+    a.type === 'command' &&
+    a.smartOnly &&
+    (state.modalId !== a.orderId || state.modalUntil === undefined || state.time >= state.modalUntil)
+  )
     return state
   if (
     a.type === 'close' &&
@@ -504,6 +526,7 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
     if (s.time % 8 === 0 && s.orders.length < 50) add(s, s.orders.length % 5 === 4 ? 'great' : 'next')
   }
   if (a.type === 'command') {
+    if (a.commandId) s.appliedVoiceCommands = [...s.appliedVoiceCommands.slice(-127), a.commandId]
     log(s, 'command', a.text, a.orderId, {
       intent: a.intent,
       generation: a.generation,

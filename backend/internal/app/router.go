@@ -102,11 +102,20 @@ func (a *App) Router() http.Handler {
 			r.Get("/simulation/dataset", simulation.NewHandler(simulation.DataDir()))
 			r.Post("/simulation/commands", simulation.Command)
 			speech := simulation.NewSpeechServer()
+			voice := simulation.NewVoiceAPI()
 			r.Get("/simulation/speech", speech.ServeHTTP)
 			if cfg.Env == "local" {
 				r.Post("/simulation/speech", speech.ServeHTTP)
+				r.Post("/simulation/transcriptions", speech.Transcribe)
+				r.Post("/simulation/voice/offers", voice.Offers)
+				r.Delete("/simulation/voice/offers", voice.Offers)
+				r.Post("/simulation/voice/commands", voice.Commands)
 			} else {
 				r.With(authn, perUser).Post("/simulation/speech", speech.ServeHTTP)
+				r.With(authn, perUser).Post("/simulation/transcriptions", speech.Transcribe)
+				r.With(authn, perUser).Post("/simulation/voice/offers", voice.Offers)
+				r.With(authn, perUser).Delete("/simulation/voice/offers", voice.Offers)
+				r.With(authn, perUser).Post("/simulation/voice/commands", voice.Commands)
 			}
 			experiments := simulation.NewExperimentAPI(simulation.DataDir())
 			r.Get("/simulation/experiments/shifts", experiments.ServeHTTP)

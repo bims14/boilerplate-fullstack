@@ -103,11 +103,11 @@ it('keeps one continuous recognition session across final fragments and ignores 
   act(() => result.current.start(callback, { onEnd: vi.fn(), continuous: true }))
   const r = latest()
   expect(r.continuous).toBe(true)
-  const first = { isFinal: true, 0: { transcript: 'Эдик Повысь' } }
+  const first = { isFinal: true, 0: { transcript: 'Дима Повысь' } }
   const second = { isFinal: true, 0: { transcript: 'на 50 рублей первый заказ' } }
   act(() => r.onresult?.({ resultIndex: 0, results: [first] }))
   act(() => r.onresult?.({ resultIndex: 0, results: [first, second] }))
-  expect(callback.mock.calls.map((call) => call[0])).toEqual(['Эдик Повысь', 'на 50 рублей первый заказ'])
+  expect(callback.mock.calls.map((call) => call[0])).toEqual(['Дима Повысь', 'на 50 рублей первый заказ'])
   expect(r.start).toHaveBeenCalledOnce()
   expect(r.stop).not.toHaveBeenCalled()
   unmount()

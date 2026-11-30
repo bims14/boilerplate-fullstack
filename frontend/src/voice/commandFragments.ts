@@ -8,7 +8,7 @@ export function appendCommandFragment(buffer: string, fragment: string) {
   if (previous.endsWith(normalized)) return buffer
   // A repeated action verb starts a correction, rather than appending to an abandoned phrase.
   if (
-    /^(повысь|повышай|подними|увеличь|добавь|накинь|ставь|поставь|предложи|возьми|прими|принимай|бери|выбери|открой|пропусти|сбрось|сколько|озвучь)(?:\s|$)/i.test(
+    /^(повысь|повыси|повышай|подними|увеличь|добавь|накинь|ставь|поставь|предложи|возьми|прими|принимай|бери|выбери|открой|пропусти|сбрось|сколько|озвучь)(?:\s|$)/i.test(
       next,
     )
   )

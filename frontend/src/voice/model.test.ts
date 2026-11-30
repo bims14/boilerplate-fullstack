@@ -401,3 +401,25 @@ it.each([
     bidChange: { unit: 'rubles', value: 50 },
   })
 })
+
+it('rejects duplicate, stale-revision and expired voice API decisions', () => {
+  const state = phoneReducer(initialPhone(), { type: 'inject', kind: 'nearby' })
+  const command = {
+    type: 'command' as const,
+    text: 'Дима, бери',
+    orderId: state.modalId,
+    generation: state.generation,
+    smartOnly: true,
+    commandId: 'voice-1',
+    expectedRevision: 0,
+    intent: { kind: 'accept', price: 0, pickup_m: 0 },
+  }
+  const accepted = phoneReducer(state, command)
+  expect(accepted.activeId).toBe(state.modalId)
+  expect(phoneReducer(accepted, command)).toBe(accepted)
+  expect(phoneReducer(state, { ...command, expectedRevision: 1 })).toBe(state)
+  const expired = { ...state, time: state.modalUntil! }
+  expect(phoneReducer(expired, command)).toBe(expired)
+  const otherOffer = { ...state, modalId: state.orders[0].id }
+  expect(phoneReducer(otherOffer, command)).toBe(otherOffer)
+})

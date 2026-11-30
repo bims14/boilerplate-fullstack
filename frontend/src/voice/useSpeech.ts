@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { speechRate, type SpeechSettings } from './speech'
+import { normalizeSpeechEcho, speechRate, type SpeechModel, type SpeechSettings } from './speech'
 const base = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 export function useSpeech() {
   const cache = useRef(new Map<string, string>()),
     pending = useRef(new Map<string, Promise<string>>()),
+    controllers = useRef(new Map<string, AbortController>()),
+    held = useRef(false),
+    narration = useRef({ text: '', endedAt: -Infinity }),
     audio = useRef<HTMLAudioElement | null>(null),
     generation = useRef({ value: 0 }),
     warmGeneration = useRef(0),
@@ -36,18 +39,21 @@ export function useSpeech() {
       inflight.clear()
     }
   }, [])
-  async function prepare(text: string): Promise<string> {
-    const ready = cache.current.get(text)
+  async function prepare(text: string, model: SpeechModel): Promise<string> {
+    const key = JSON.stringify([model, text])
+    const ready = cache.current.get(key)
     if (ready) return ready
-    const existing = pending.current.get(text)
+    const existing = pending.current.get(key)
     if (existing) return existing
     if (mounted.current) setPreparing((n) => n + 1)
+    const controller = new AbortController()
+    controllers.current.set(key, controller)
     const request = (async () => {
       const response = await fetch(base + '/api/v1/simulation/speech', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-        signal: AbortSignal.any([abort.current.signal, AbortSignal.timeout(18000)]),
+        body: JSON.stringify({ text, model }),
+        signal: AbortSignal.any([abort.current.signal, controller.signal, AbortSignal.timeout(18000)]),
       })
       if (!response.ok) {
         let message = 'Озвучка RouterAI недоступна'
@@ -58,7 +64,9 @@ export function useSpeech() {
         }
         throw new Error(message)
       }
-      const url = URL.createObjectURL(await response.blob())
+      const blob = await response.blob()
+      if (controller.signal.aborted) throw new DOMException('Отменено', 'AbortError')
+      const url = URL.createObjectURL(blob)
       if (!mounted.current) {
         URL.revokeObjectURL(url)
         throw new Error('Отменено')
@@ -70,18 +78,25 @@ export function useSpeech() {
           cache.current.delete(first)
         }
       }
-      cache.current.set(text, url)
+      cache.current.set(key, url)
       return url
     })()
-    pending.current.set(text, request)
+    pending.current.set(key, request)
     try {
       return await request
     } finally {
-      if (pending.current.get(text) === request) pending.current.delete(text)
+      if (pending.current.get(key) === request) pending.current.delete(key)
+      if (controllers.current.get(key) === controller) controllers.current.delete(key)
       if (mounted.current) setPreparing((n) => n - 1)
     }
   }
   function stop() {
+    if (completion.current) narration.current.endedAt = performance.now()
+    held.current = false
+    warmGeneration.current++
+    controllers.current.forEach((controller) => controller.abort())
+    controllers.current.clear()
+    pending.current.clear()
     if (mounted.current) setSpeaking(false)
     const done = completion.current
     completion.current = null
@@ -96,10 +111,12 @@ export function useSpeech() {
   }
   async function speak(text: string, settings: SpeechSettings, onFinished?: () => void) {
     stop()
+    narration.current = { text, endedAt: Infinity }
     let completed = false
     const finish = () => {
       if (completed) return
       completed = true
+      narration.current.endedAt = performance.now()
       if (completion.current === finish) {
         completion.current = null
         if (mounted.current) setSpeaking(false)
@@ -143,7 +160,7 @@ export function useSpeech() {
       return
     }
     try {
-      const url = await prepare(text)
+      const url = await prepare(text, settings.model)
       if (token !== generation.current.value || !mounted.current) return
       const player = new Audio(url)
       player.playbackRate = speechRate(settings.rate)
@@ -158,11 +175,29 @@ export function useSpeech() {
         if (token === generation.current.value) setError('Не удалось воспроизвести аудио')
         finish()
       }
-      await player.play()
+      if (!held.current) await player.play()
     } catch (err) {
       if (token === generation.current.value && mounted.current)
         setError(err instanceof Error ? err.message : 'Не удалось воспроизвести аудио')
       finish()
+    }
+  }
+  function pause() {
+    held.current = true
+    audio.current?.pause()
+    if (browserSpeaking.current) window.speechSynthesis?.pause?.()
+  }
+  async function resume() {
+    held.current = false
+    const token = generation.current.value
+    if (browserSpeaking.current) window.speechSynthesis?.resume?.()
+    try {
+      await audio.current?.play()
+    } catch {
+      if (token === generation.current.value && mounted.current) {
+        setError('Не удалось возобновить озвучку')
+        stop()
+      }
     }
   }
   function duck(enabled: boolean) {
@@ -177,18 +212,37 @@ export function useSpeech() {
   function cancelPrewarm() {
     warmGeneration.current++
   }
-  async function prewarm(texts: string[]) {
+  async function prewarm(texts: string[], settings: SpeechSettings) {
     const warmToken = ++warmGeneration.current
     setError('')
     try {
       for (const text of [...new Set(texts)].filter(Boolean)) {
         if (!mounted.current || warmToken !== warmGeneration.current) return
-        await prepare(text)
+        await prepare(text, settings.model)
       }
     } catch (err) {
       if (mounted.current && warmToken === warmGeneration.current && !abort.current.signal.aborted)
         setError(err instanceof Error ? err.message : 'Не удалось подготовить озвучку')
     }
   }
-  return { error, latency, preparing, speaking, speak, stop, duck, prewarm, cancelPrewarm }
+  function isAssistantTranscript(text: string) {
+    if (performance.now() - narration.current.endedAt > 3000) return false
+    const input = normalizeSpeechEcho(text),
+      output = normalizeSpeechEcho(narration.current.text)
+    return Boolean(input && output && (output.includes(input) || input.includes(output)))
+  }
+  return {
+    isAssistantTranscript,
+    error,
+    latency,
+    preparing,
+    speaking,
+    speak,
+    stop,
+    pause,
+    resume,
+    duck,
+    prewarm,
+    cancelPrewarm,
+  }
 }

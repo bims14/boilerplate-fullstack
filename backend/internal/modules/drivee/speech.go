@@ -28,7 +28,7 @@ func speechFromEnv() speechAPI {
 	}
 	return speechAPI{
 		strings.TrimRight(os.Getenv("DRIVEE_SPEECH_URL"), "/"), os.Getenv("DRIVEE_SPEECH_KEY"),
-		option("DRIVEE_ASR_MODEL", "whisper-1"), option("DRIVEE_TTS_MODEL", "tts-1"), option("DRIVEE_TTS_VOICE", "alloy"),
+		option("DRIVEE_ASR_MODEL", "openai/whisper-large-v3-turbo"), option("DRIVEE_TTS_MODEL", "tts-1"), option("DRIVEE_TTS_VOICE", "alloy"),
 		&http.Client{Timeout: 20 * time.Second},
 	}
 }

@@ -24,8 +24,125 @@ tags:
   - { name: rag }
   - { name: agent }
   - { name: drivee }
+  - { name: simulation }
 
 paths:
+  /api/v1/simulation/transcriptions:
+    post:
+      tags: [simulation]
+      summary: Transcribe a bounded local VAD segment through RouterAI
+      description: Requires authentication outside local mode. PCM16 LE mono 16000 Hz WAV, 0.25–62 seconds, up to 2 MiB multipart; language is fixed to ru. Errors use the simulation error shape.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+                model:
+                  type: string
+                  enum: [openai/whisper-large-v3-turbo, openai/gpt-4o-mini-transcribe]
+                  default: openai/whisper-large-v3-turbo
+      responses:
+        '200':
+          description: Transcription and upstream elapsed milliseconds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [text, stt_ms, model, language, audio_ms]
+                properties:
+                  text: {type: string}
+                  stt_ms: {type: integer}
+                  model: {type: string, description: 'Model selected by the backend and sent upstream'}
+                  language: {type: string, enum: [ru], description: 'Requested language hint, not detected transcript language'}
+                  audio_ms: {type: integer}
+        default: {$ref: '#/components/responses/SimulationVoiceError'}
+  /api/v1/simulation/voice/offers:
+    post:
+      tags: [simulation]
+      summary: Bind a voice session to a synthetic demo offer
+      description: Requires authentication outside local mode. The 45-second capability is scoped to a browser simulation snapshot, not a real taxi order. Sessions live in process memory.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_id, price]
+              properties:
+                order_id: {type: string, minLength: 1, maxLength: 100}
+                generation: {type: integer, minimum: 0, default: 0}
+                revision: {type: integer, minimum: 0, default: 0}
+                price: {type: integer, minimum: 1, maximum: 10000000}
+                narration: {type: string, description: 'Own narration used for echo rejection; at most 4000 UTF-8 bytes'}
+      responses:
+        '201':
+          description: Unpredictable session capability
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token: {type: string, minLength: 64, maxLength: 64}
+        default: {$ref: '#/components/responses/SimulationVoiceError'}
+    delete:
+      tags: [simulation]
+      summary: Revoke a voice session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: {type: string}
+      responses:
+        '200':
+          description: Revoked, including an already missing token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revoked: {type: boolean}
+        default: {$ref: '#/components/responses/SimulationVoiceError'}
+  /api/v1/simulation/voice/commands:
+    post:
+      tags: [simulation]
+      summary: Issue one deterministic, idempotent voice decision for an offer
+      description: Requires the offer capability. Replaying a request_id with identical text returns the same decision. Reusing an ID with different text, an expired/revoked offer or a second mutation returns 409. The active offer capability supplies context, so exact control commands may omit Дима. Idle feed activation still requires Дима. The client reducer revalidates the actual demo order before application.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, request_id, text]
+              properties:
+                token: {type: string}
+                request_id: {type: string, minLength: 1, maxLength: 100}
+                text: {type: string, description: 'At most 4000 UTF-8 bytes'}
+      responses:
+        '200':
+          description: Bound decision; UNKNOWN never changes an order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [action, order_id, generation, revision, command_id]
+                properties:
+                  action: {type: string, enum: [ACCEPT, SKIP, INCREASE, STOP, REPEAT, UNKNOWN]}
+                  price: {type: integer, description: 'New absolute price for INCREASE'}
+                  order_id: {type: string}
+                  generation: {type: integer}
+                  revision: {type: integer}
+                  command_id: {type: string}
+        default: {$ref: '#/components/responses/SimulationVoiceError'}
   /healthz:
     get:
       tags: [health]
@@ -994,6 +1111,15 @@ components:
     page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
     per_page: { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
   responses:
+    SimulationVoiceError:
+      description: Invalid audio/command (400), expired or consumed session (409), rate limit (429), upstream failure (502), or missing configuration (503)
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: {type: string}
     Error:
       description: Error envelope. 429 and 503 carry a `Retry-After` header.
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -1517,7 +1643,7 @@ components:
         message: { type: string, minLength: 1, maxLength: 32000 }
         conversation_id: { type: [string, "null"], format: uuid, description: Continue a conversation; omitted = new one }
         mode: { type: string, enum: [auto, direct, planning], description: Default from agent config }
-        use_rag: { type: [boolean, "null"], description: Retrieve document fragments up front (rag:read) }
+        use_rag: { type: [boolean, "null"], description: "Retrieve document fragments up front (rag:read)" }
         collection: { type: string, maxLength: 64 }
     AgentExecutionStatus:
       type: string

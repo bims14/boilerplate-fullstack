@@ -1,6 +1,14 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { VoiceTestPage } from './App'
+import type { DuplexVoiceProps } from './DuplexVoice'
+const duplex = vi.hoisted(() => ({ props: undefined as DuplexVoiceProps | undefined }))
+vi.mock('./DuplexVoice', () => ({
+  DuplexVoice: (props: DuplexVoiceProps) => {
+    duplex.props = props
+    return null
+  },
+}))
 const voice = vi.hoisted(() => ({
   speak: vi.fn((_text: string, _settings: unknown, onFinished?: () => void) => onFinished?.()),
   stop: vi.fn(),
@@ -11,6 +19,18 @@ vi.mock('./useRecognition', () => ({
   useRecognition: () => ({
     supported: true,
     status: 'idle',
+    stop: vi.fn(),
+    start: (callback: (text: string) => void) => {
+      recognition.callback = callback
+    },
+  }),
+}))
+vi.mock('./useVADRecognition', () => ({
+  useVADRecognition: () => ({
+    supported: true,
+    status: 'idle',
+    error: '',
+    interim: '',
     stop: vi.fn(),
     start: (callback: (text: string) => void) => {
       recognition.callback = callback
@@ -28,6 +48,7 @@ vi.mock('./useSpeech', () => ({
   }),
 }))
 afterEach(() => {
+  duplex.props = undefined
   localStorage.clear()
   recognition.callback = undefined
   voice.speak.mockClear()
@@ -146,13 +167,12 @@ it('saves speech speed and uses it for the preview', () => {
   expect(voice.speak.mock.calls.at(-1)?.[1]).toMatchObject({ rate: 1.75 })
 })
 
-it('persists interruption settings and accepts during an unfinished announcement', () => {
+it('persists interruption settings and applies a bound duplex API decision', () => {
   vi.useFakeTimers()
   localStorage.setItem(
     'drivee.speech.v1',
     JSON.stringify({ enabled: true, provider: 'browser', listeningMode: 'smart', bargeIn: true }),
   )
-  voice.speak.mockImplementationOnce(() => {})
   const { unmount, rerender } = render(<VoiceTestPage settingsPage />)
   const short = screen.getByRole('switch', { name: 'Короткое объявление' })
   expect(short).toBeChecked()
@@ -161,9 +181,14 @@ it('persists interruption settings and accepts during an unfinished announcement
   rerender(<VoiceTestPage />)
   fireEvent.click(screen.getByRole('button', { name: 'Заказ рядом' }))
   act(() => vi.advanceTimersByTime(1))
-  expect(voice.speak).toHaveBeenCalledOnce()
-  expect(recognition.callback).toBeTypeOf('function')
-  act(() => recognition.callback?.('бери заказ'))
+  expect(duplex.props?.orderId).toBe('1-1003')
+  expect(recognition.callback).toBeUndefined()
+  act(() =>
+    duplex.props?.onDecision(
+      { action: 'ACCEPT', order_id: '1-1003', generation: 0, revision: 0, command_id: 'accept-1' },
+      'Дима, бери',
+    ),
+  )
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(screen.getByText('Заказ #1-1003 · 250 ₽')).toBeInTheDocument()
   unmount()
@@ -179,7 +204,12 @@ it('simulates a passenger accepting a voice bid while the order stream is paused
   const { unmount } = render(<VoiceTestPage />)
   fireEvent.click(screen.getByRole('button', { name: 'Заказ рядом' }))
   act(() => vi.advanceTimersByTime(1))
-  act(() => recognition.callback?.('повысь на десять процентов'))
+  act(() =>
+    duplex.props?.onDecision(
+      { action: 'INCREASE', price: 275, order_id: '1-1003', generation: 0, revision: 0, command_id: 'bid-1' },
+      'Дима, повысь на десять процентов',
+    ),
+  )
   expect(screen.getByRole('dialog')).toBeInTheDocument()
   expect(screen.getByText('Пассажир рассматривает цену')).toBeInTheDocument()
   expect(screen.getByText('Заказ #1-1003 · ставка 275 ₽')).toBeInTheDocument()
@@ -262,14 +292,14 @@ it('activates feed commands with the code word and selects or bids on the first 
   act(() => vi.advanceTimersByTime(1))
   act(() => recognition.callback?.('выбери первый заказ'))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  act(() => recognition.callback?.('эдик выбери первый заказ'))
+  act(() => recognition.callback?.('дима выбери первый заказ'))
   expect(screen.getByRole('heading', { name: 'Заказ #1-1001' })).toBeInTheDocument()
-  act(() => recognition.callback?.('эдик повысь на 50 рублей на первый заказ'))
+  act(() => recognition.callback?.('дима повысь на 50 рублей на первый заказ'))
   expect(screen.getByRole('dialog')).toBeInTheDocument()
   expect(screen.getByText('Пассажир рассматривает 300 ₽')).toBeInTheDocument()
   unmount()
 })
-it('keeps the ten-second command window open after selecting an order', () => {
+it('starts a follow-up window after selecting an order without waiting ten seconds', () => {
   vi.useFakeTimers()
   localStorage.setItem(
     'drivee.speech.v1',
@@ -277,10 +307,10 @@ it('keeps the ten-second command window open after selecting an order', () => {
   )
   const { unmount } = render(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(1))
-  act(() => recognition.callback?.('эдик'))
-  expect(screen.getByText('Слушаю команды · 10 с')).toBeInTheDocument()
-  act(() => vi.advanceTimersByTime(5000))
-  expect(screen.getByText('Слушаю команды · 5 с')).toBeInTheDocument()
+  act(() => recognition.callback?.('дима'))
+  expect(screen.getAllByText('Жду команду · 5 с')[0]).toBeInTheDocument()
+  act(() => vi.advanceTimersByTime(2000))
+  expect(screen.getAllByText('Жду команду · 3 с')[0]).toBeInTheDocument()
   act(() => recognition.callback?.('выбери второй заказ'))
   expect(screen.getByRole('heading', { name: 'Заказ #1-1002' })).toBeInTheDocument()
   act(() => recognition.callback?.('повысь на 50 рублей'))
@@ -289,18 +319,18 @@ it('keeps the ten-second command window open after selecting an order', () => {
   unmount()
 })
 it.each(['возьми первый заказ', 'прими первый заказ', 'повысь на 50 первый заказ'])(
-  'executes %s from the feed after waking Edik, without opening a card first',
+  'executes %s from the feed after waking Dima, without opening a card first',
   (command) => {
     vi.useFakeTimers()
     const { unmount } = render(<VoiceTestPage />)
     const phone = within(screen.getByRole('region', { name: 'Эмулятор телефона' }))
-    const enable = phone.getByRole('button', { name: 'Эдик: голосовое управление лентой' })
+    const enable = phone.getByRole('button', { name: 'Дима: голосовое управление лентой' })
     expect(enable).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(enable)
     expect(enable).toHaveAttribute('aria-pressed', 'true')
     act(() => vi.advanceTimersByTime(1))
-    act(() => recognition.callback?.('эдик'))
-    expect(phone.getByText('Слушаю команды · осталось 10 с')).toBeInTheDocument()
+    act(() => recognition.callback?.('дима'))
+    expect(phone.getByText('Жду команду · 5 с')).toBeInTheDocument()
     act(() => recognition.callback?.(command))
     if (command.startsWith('повысь')) {
       expect(phone.getByText('Пассажир рассматривает 300 ₽')).toBeInTheDocument()
@@ -313,7 +343,7 @@ it.each(['возьми первый заказ', 'прими первый зак
   },
 )
 
-it('wakes on Edik and accepts a transcript with the increase verb missing', () => {
+it('wakes on Dima and accepts a transcript with the increase verb missing', () => {
   vi.useFakeTimers()
   localStorage.setItem(
     'drivee.speech.v1',
@@ -321,12 +351,12 @@ it('wakes on Edik and accepts a transcript with the increase verb missing', () =
   )
   const { unmount, rerender } = render(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(1))
-  act(() => recognition.callback?.('эдик'))
-  expect(screen.getByText('Слушаю команды · 10 с')).toBeInTheDocument()
+  act(() => recognition.callback?.('дима'))
+  expect(screen.getAllByText('Жду команду · 5 с')[0]).toBeInTheDocument()
   act(() => recognition.callback?.('на 50 руб первый заказ'))
   expect(screen.getByText('Пассажир рассматривает 300 ₽')).toBeInTheDocument()
   rerender(<VoiceTestPage logsPage />)
-  expect(screen.getByText('Кодовое слово распознано; окно команд 10 секунд.')).toBeInTheDocument()
+  expect(screen.getByText('Кодовое слово распознано; жду начало команды до 5 секунд.')).toBeInTheDocument()
   unmount()
 })
 it('downloads the current diagnostic journal as JSON', () => {
@@ -383,7 +413,7 @@ it('assembles a fragmented voice increase without reporting incomplete words as 
   )
   const { unmount, rerender } = render(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(1))
-  act(() => recognition.callback?.('Эдик Повысь'))
+  act(() => recognition.callback?.('Дима Повысь'))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   act(() => recognition.callback?.('на 50 руб'))
   act(() => vi.advanceTimersByTime(300))
@@ -396,7 +426,7 @@ it('assembles a fragmented voice increase without reporting incomplete words as 
   unmount()
 })
 
-it.each(['Эдик Повысь первый заказ на 50 руб', 'Эдик Повысь заказ на 50 руб первый'])(
+it.each(['Дима Повысь первый заказ на 50 руб', 'Дима Повысь заказ на 50 руб первый'])(
   'immediately submits the full phrase from the uploaded logs: %s',
   (transcript) => {
     vi.useFakeTimers()
@@ -412,3 +442,53 @@ it.each(['Эдик Повысь первый заказ на 50 руб', 'Эди
     unmount()
   },
 )
+
+it('persists each TTS model and restores it for the preview', () => {
+  const models = [
+    'google/gemini-3.1-flash-tts-preview',
+    'microsoft/mai-voice-2.1-flash',
+    'x-ai/grok-voice-tts-1.0',
+  ]
+  const { unmount } = render(<VoiceTestPage settingsPage />)
+  const select = screen.getByRole('combobox', { name: 'Модель Text to Speech' })
+  for (const model of models) {
+    fireEvent.change(select, { target: { value: model } })
+    expect(JSON.parse(localStorage.getItem('drivee.speech.v1')!).model).toBe(model)
+    fireEvent.click(screen.getByRole('button', { name: 'Прослушать пример' }))
+    expect(voice.speak.mock.calls.at(-1)?.[1]).toMatchObject({ model })
+  }
+  unmount()
+  render(<VoiceTestPage settingsPage />)
+  expect(screen.getByRole('combobox', { name: 'Модель Text to Speech' })).toHaveValue(models[2])
+})
+
+it('speaks the feed command result immediately while the follow-up window remains open', () => {
+  vi.useFakeTimers()
+  localStorage.setItem(
+    'drivee.speech.v1',
+    JSON.stringify({ enabled: true, provider: 'browser', wakeWordEnabled: true }),
+  )
+  render(<VoiceTestPage />)
+  act(() => vi.advanceTimersByTime(1))
+  voice.speak.mockClear()
+  act(() => recognition.callback?.('Дима сколько заработал'))
+  act(() => vi.advanceTimersByTime(650))
+  expect(voice.speak).toHaveBeenCalledWith(expect.stringContaining('Заработано'), expect.anything())
+  expect(screen.getAllByText('Можно продолжить · 8 с').length).toBeGreaterThan(0)
+})
+
+it.each([
+  ['Дима, повыси на 50 рублей на первый заказ.', '1-1001', 300],
+  ['Дима, повысь на пятьдесят рублей на первый заказ', '1-1001', 300],
+  ['добавь 50 рублей к второму заказу', '1-1002', 460],
+] as const)('executes the logged text against the intended order: %s', (text, orderId, price) => {
+  const fetcher = vi.fn()
+  vi.stubGlobal('fetch', fetcher)
+  render(<VoiceTestPage />)
+  const input = screen.getByRole('textbox', { name: 'Команда для телефона' })
+  fireEvent.change(input, { target: { value: text } })
+  fireEvent.submit(input.closest('form')!)
+  expect(screen.getByText(`Пассажир рассматривает ${price} ₽`)).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: `Заказ #${orderId}` })).toBeInTheDocument()
+  expect(fetcher).not.toHaveBeenCalled()
+})

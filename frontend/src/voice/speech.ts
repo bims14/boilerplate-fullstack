@@ -1,4 +1,11 @@
 import type { PhoneCommandIntent, PhoneOrder, PhoneSettings, PhoneState } from './model'
+export const speechModels = [
+  { id: '', label: 'Модель сервера (по умолчанию)' },
+  { id: 'google/gemini-3.1-flash-tts-preview', label: 'Google · Gemini 3.1 Flash TTS Preview' },
+  { id: 'microsoft/mai-voice-2.1-flash', label: 'Microsoft · MAI-Voice-2.1-Flash' },
+  { id: 'x-ai/grok-voice-tts-1.0', label: 'xAI · Grok Voice TTS 1.0' },
+] as const
+export type SpeechModel = (typeof speechModels)[number]['id']
 export interface SpeechSettings {
   enabled: boolean
   pointA: boolean
@@ -14,6 +21,9 @@ export interface SpeechSettings {
   quietTrip: boolean
   frequency: 'normal' | 'rare'
   provider: 'routerai' | 'browser'
+  sttModel: 'openai/whisper-large-v3-turbo' | 'openai/gpt-4o-mini-transcribe'
+  sttModelVersion: number
+  model: SpeechModel
   listeningMode: 'button' | 'smart'
   rate: number
   bargeIn: boolean
@@ -37,6 +47,9 @@ export const speechDefaults: SpeechSettings = {
   quietTrip: true,
   frequency: 'normal',
   provider: 'routerai',
+  model: '',
+  sttModel: 'openai/whisper-large-v3-turbo',
+  sttModelVersion: 2,
   listeningMode: 'button',
   rate: 1,
   bargeIn: true,
@@ -61,12 +74,17 @@ export function loadSpeechSettings(): SpeechSettings {
               mode: ['brief', 'full'],
               frequency: ['normal', 'rare'],
               provider: ['routerai', 'browser'],
+              model: speechModels.map((model) => model.id),
+              sttModel: ['openai/whisper-large-v3-turbo', 'openai/gpt-4o-mini-transcribe'],
               listeningMode: ['button', 'smart'],
             } as Record<string, string[]>
           )[k]?.includes(raw[k]))
       )
         (s as unknown as Record<string, unknown>)[k] = raw[k]
     }
+    // One-time switch for installations that saved the former Mini default.
+    // Subsequent explicit selections of Whisper remain persistent.
+    if (raw.sttModelVersion !== speechDefaults.sttModelVersion) s.sttModel = speechDefaults.sttModel
     s.rate = speechRate(raw.rate)
     return s
   } catch {
@@ -150,47 +168,80 @@ const numbers: Record<string, number> = {
   девятьсот: 900,
   девятисот: 900,
 }
+// STT spells numbers/currency out while TTS templates contain digits/symbols.
+// Compare the remaining words so the assistant's own reply is not a new command.
+export function normalizeSpeechEcho(text: string) {
+  return text
+    .toLowerCase()
+    .replaceAll('ё', 'е')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(
+      (word) =>
+        !(word in numbers) &&
+        !/^\d+$/.test(word) &&
+        !['руб', 'рубль', 'рубля', 'рублей', 'тысяча', 'тысячи', 'тысяч', 'тысячу'].includes(word),
+    )
+    .join(' ')
+}
 // Fast path mirrors the deterministic Go parser and is covered by Russian command regression cases.
 export function parseFastCommand(text: string): PhoneCommandIntent {
   const ordinals: Record<string, number> = {
     первый: 1,
     первого: 1,
+    первому: 1,
     первую: 1,
     второй: 2,
     второго: 2,
+    второму: 2,
     вторую: 2,
     третий: 3,
     третьего: 3,
+    третьему: 3,
     третью: 3,
     четвертый: 4,
     четвертого: 4,
+    четвертому: 4,
     пятый: 5,
     пятого: 5,
+    пятому: 5,
     шестой: 6,
     шестого: 6,
+    шестому: 6,
     седьмой: 7,
     седьмого: 7,
+    седьмому: 7,
     восьмой: 8,
     восьмого: 8,
+    восьмому: 8,
     девятый: 9,
     девятого: 9,
+    девятому: 9,
     десятый: 10,
     десятого: 10,
+    десятому: 10,
   }
   const normalized = text
     .toLowerCase()
     .replaceAll('ё', 'е')
     .trim()
     .replace(/[.!?]+$/, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^дима(?:[\s,.:!?]+|$)/, '')
+    .replace(/^повыси(?=\s|$)/, 'повысь')
+  text = normalized
   const ordinalPattern = Object.keys(ordinals).join('|')
-  const target =
-    normalized.match(
-      new RegExp(`(?:^|\\s)(?:на |для )?(${ordinalPattern}|[0-9]+(?:-й|-го)?) заказ(?:а)?(?=\\s|$)`),
-    ) ?? normalized.match(new RegExp(`(?:^|\\s)(?:на |для )?(${ordinalPattern})(?=\\s|$)`))
+  const findTarget = (value: string) =>
+    value.match(
+      new RegExp(`(?:^|\\s)(?:на |для |к )?(${ordinalPattern}|[0-9]+(?:-й|-го|-му)?) заказ(?:а|у)?(?=\\s|$)`),
+    ) ?? value.match(new RegExp(`(?:^|\\s)(?:на |для |к )?(${ordinalPattern})(?=\\s|$)`))
+  const target = findTarget(normalized)
   if (target) {
     const rest = `${normalized.slice(0, target.index)} ${normalized.slice(target.index! + target[0].length)}`
       .trim()
       .replace(/\s+/g, ' ')
+    if (findTarget(rest)) return { kind: '', price: 0, pickup_m: 0 }
     const orderIndex = ordinals[target[1]] ?? Number.parseInt(target[1], 10)
     if (/^(выбери|выбрать|открой|открыть|покажи)$/.test(rest))
       return { kind: 'select', price: 0, pickup_m: 0, orderIndex }

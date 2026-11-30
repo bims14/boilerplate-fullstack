@@ -288,7 +288,7 @@ export function Phone({
           <div className="phone-voice-bar">
             <button
               className={voice.listening ? 'listening' : ''}
-              aria-label="Эдик: голосовое управление лентой"
+              aria-label="Дима: голосовое управление лентой"
               aria-pressed={voice.enabled}
               disabled={!voice.supported}
               onClick={voice.onToggle}
@@ -303,7 +303,7 @@ export function Phone({
             ) : (
               <small>
                 {voice.enabled
-                  ? '«Эдик» → «прими первый заказ» или «повысь на 50 первый заказ»'
+                  ? '«Дима» → «прими первый заказ» или «повысь на 50 первый заказ»'
                   : 'Включите один раз и разрешите фоновый микрофон для кодового слова'}
               </small>
             )}

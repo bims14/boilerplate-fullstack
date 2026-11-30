@@ -4,3 +4,4 @@ src/shared/api/schema.d.ts
 playwright-report
 test-results
 package-lock.json
+public/vad/

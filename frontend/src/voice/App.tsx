@@ -26,8 +26,10 @@ import { downloadVoiceLogs } from './exportLogs'
 import { VoiceLogs } from './Logs'
 import { Phone } from './Phone'
 import { useRecognition } from './useRecognition'
+import { useVADRecognition } from './useVADRecognition'
 import { useWakeWord, type FeedBinding } from './useWakeWord'
 import { useSmartListening } from './useSmartListening'
+import { DuplexVoice, type DuplexPhase, type VoiceDecision } from './DuplexVoice'
 import { useSpeech } from './useSpeech'
 import { canAnnounce, describeSmartOrder, loadSpeechSettings, parseFastCommand } from './speech'
 import { VoiceSettings } from './Settings'
@@ -55,9 +57,14 @@ export function VoiceTestPage({
     else reduce(action)
   }, [])
   const [speechSettings, setSpeechSettings] = useState(loadSpeechSettings),
-    [timings, setTimings] = useState<number[]>([])
-  const recognition = useRecognition(),
-    speech = useSpeech(),
+    [timings, setTimings] = useState<number[]>([]),
+    [duplexPhase, setDuplexPhase] = useState<DuplexPhase>('idle')
+  const browserRecognition = useRecognition()
+  const feedRecognition = useVADRecognition(speechSettings, (details) =>
+    dispatch({ type: 'diagnostic', text: 'Endpoint Detection в ленте.', details }),
+  )
+  const recognition = speechSettings.wakeWordEnabled ? feedRecognition : browserRecognition
+  const speech = useSpeech(),
     request = useRef<AbortController | null>(null),
     pendingTiming = useRef<number | null>(null)
   const spoken = useRef(new Set<string>()),
@@ -126,13 +133,16 @@ export function VoiceTestPage({
     speechSettings.enabled &&
     speechSettings.voiceControl &&
     speechSettings.listeningMode === 'smart' &&
-    recognition.supported &&
+    (speechSettings.bargeIn || recognition.supported) &&
     Boolean(current) &&
     state.modalUntil !== undefined &&
     !state.activeId &&
     !pendingBid
-  const smartPhase = useSmartListening({
-    session: smartWindow ? `${state.generation}:${state.modalId}:${current?.bidAttempt ?? 0}` : null,
+  const legacySmartPhase = useSmartListening({
+    session:
+      smartWindow && !speechSettings.bargeIn
+        ? `${state.generation}:${state.modalId}:${current?.bidAttempt ?? 0}`
+        : null,
     recognition,
     stopSpeech: speech.stop,
     bargeIn: speechSettings.bargeIn,
@@ -179,9 +189,57 @@ export function VoiceTestPage({
     onTimeout: () =>
       dispatch({ type: 'close', id: state.modalId, generation: state.generation, automatic: true }),
   })
+  const smartPhase = smartWindow && speechSettings.bargeIn ? duplexPhase : legacySmartPhase
+  const currentState = useRef(state)
+  useLayoutEffect(() => {
+    currentState.current = state
+  })
+  function isCurrentVoiceOrder(orderId: string, generation: number, revision: number) {
+    const s = currentState.current
+    const order = s.orders.find((o) => o.id === orderId)
+    return (
+      s.generation === generation &&
+      s.modalId === orderId &&
+      s.modalUntil !== undefined &&
+      s.time < s.modalUntil &&
+      !s.activeId &&
+      !s.orders.some((o) => o.status === 'bid') &&
+      Boolean(
+        order &&
+        order.status === 'feed' &&
+        order.expires > s.time &&
+        (order.bidAttempt ?? 0) === revision &&
+        estimate(order, s.settings).fits,
+      )
+    )
+  }
+  function applyVoiceDecision(decision: VoiceDecision, transcript: string) {
+    if (!isCurrentVoiceOrder(decision.order_id, decision.generation, decision.revision)) return false
+    const kind =
+      decision.action === 'ACCEPT'
+        ? 'accept'
+        : decision.action === 'SKIP'
+          ? 'skip'
+          : decision.action === 'INCREASE'
+            ? 'bid'
+            : ''
+    if (!kind) return false
+    pendingTiming.current = performance.now()
+    dispatch({
+      type: 'command',
+      text: transcript,
+      orderId: decision.order_id,
+      generation: decision.generation,
+      commandId: decision.command_id,
+      expectedRevision: decision.revision,
+      smartOnly: true,
+      intent: { kind, price: decision.price ?? 0, pickup_m: 0 },
+    })
+    return true
+  }
   useEffect(() => {
     recognitionFunctions.current.stop()
-  }, [speechSettings.listeningMode])
+  }, [speechSettings.listeningMode, speechSettings.bargeIn])
   useEffect(() => {
     if (!state.running) return
     const timer = setInterval(
@@ -194,7 +252,6 @@ export function VoiceTestPage({
   const displayedOffer = `${state.generation}:${settingsPage ? 'settings' : logsPage ? 'logs' : (state.modalId ?? 'none')}`
   useLayoutEffect(() => () => speechFunctions.current.stop(), [displayedOffer])
   const wakeEnabled =
-    !speech.speaking &&
     speechSettings.enabled &&
     speechSettings.voiceControl &&
     speechSettings.wakeWordEnabled &&
@@ -207,6 +264,7 @@ export function VoiceTestPage({
     (state.tab === 'feed' || state.tab === 'priority')
   const {
     phase: wakePhase,
+    stage: wakeStage,
     remaining: wakeRemaining,
     draft: wakeDraft,
   } = useWakeWord({
@@ -224,6 +282,13 @@ export function VoiceTestPage({
       return selected ? { ...context, orderId: selected } : context
     },
     stopSpeech: speech.stop,
+    pauseSpeech: () => speech.pause?.(),
+    resumeSpeech: () => {
+      void speech.resume?.()
+    },
+    isAssistantSpeech: (text) => speech.isAssistantTranscript?.(text) ?? false,
+    responding: speech.speaking,
+    fastCommands: state.modalId !== undefined && state.modalUntil !== undefined,
     echoCancellation: speechSettings.echoCancellation,
     onFragment: (transcript, draft) =>
       dispatch({
@@ -234,32 +299,45 @@ export function VoiceTestPage({
     onIncomplete: (draft) =>
       dispatch({
         type: 'diagnostic',
-        text: 'Окно команд завершено: фраза неполная, действие не выполнено.',
+        text: 'Команда не распознана или не завершена; действие не выполнено.',
         details: { draft, capturedAt: new Date().toISOString() },
       }),
     onWake: (transcript) =>
       dispatch({
         type: 'diagnostic',
-        text: 'Кодовое слово распознано; окно команд 10 секунд.',
+        text: 'Кодовое слово распознано; жду начало команды до 5 секунд.',
         details: { transcript, capturedAt: new Date().toISOString() },
       }),
   })
+  const wakeLabel =
+    wakeStage === 'speaking'
+      ? 'Слушаю фразу…'
+      : wakeStage === 'processing'
+        ? 'Распознаю команду…'
+        : wakeStage === 'responding'
+          ? 'Дима отвечает…'
+          : wakeStage === 'followup'
+            ? `Можно продолжить · ${wakeRemaining} с`
+            : `Жду команду · ${wakeRemaining} с`
   const settingsKey = JSON.stringify(speechSettings)
   useEffect(() => {
     const timer = setTimeout(() => {
       if (!speechSettings.enabled || speechSettings.provider !== 'routerai') return
       const sample = initialPhone()
       const future = phoneReducer(sample, { type: 'inject', kind: 'great' })
-      void speechFunctions.current.prewarm([
-        ...future.orders.map((o) => describeSmartOrder(o, speechSettings, false)),
-        describeSmartOrder(
-          phoneReducer(sample, { type: 'inject', kind: 'nearby' }).orders[2],
-          speechSettings,
-          true,
-        ),
-        'Заказ принят. Едем к отправителю.',
-        'Заказ пропущен.',
-      ])
+      void speechFunctions.current.prewarm(
+        [
+          ...future.orders.map((o) => describeSmartOrder(o, speechSettings, false)),
+          describeSmartOrder(
+            phoneReducer(sample, { type: 'inject', kind: 'nearby' }).orders[2],
+            speechSettings,
+            true,
+          ),
+          'Заказ принят. Едем к отправителю.',
+          'Заказ пропущен.',
+        ],
+        speechSettings,
+      )
     }, 0)
     return () => {
       clearTimeout(timer)
@@ -283,12 +361,12 @@ export function VoiceTestPage({
     if (smartWindow) return
     if (
       !canAnnounce(speechSettings, state) ||
-      wakePhase === 'command' ||
       (recognition.status !== 'idle' && !speechSettings.wakeWordEnabled)
     ) {
       speechFunctions.current.stop()
       return
     }
+    if (wakeEnabled && (wakeStage === 'speaking' || wakeStage === 'processing')) return
     // Speak only the smart offer currently shown, once per order. New feed arrivals
     // must not interrupt it or create a backlog that plays after the dialog closes.
     if (state.modalId) {
@@ -324,7 +402,25 @@ export function VoiceTestPage({
     }
     spoken.current.add(key)
     if (message) void speechFunctions.current.speak(message, speechSettings)
-  }, [state, speechSettings, recognition.status, smartWindow, current, wakePhase, settingsPage, logsPage])
+  }, [
+    state,
+    speechSettings,
+    recognition.status,
+    smartWindow,
+    current,
+    wakeEnabled,
+    wakeStage,
+    settingsPage,
+    logsPage,
+  ])
+  useEffect(() => {
+    if (speech.latency !== null && speech.latency !== undefined)
+      dispatch({
+        type: 'diagnostic',
+        text: 'Начало воспроизведения TTS.',
+        details: { tts_start_ms: speech.latency },
+      })
+  }, [speech.latency, dispatch])
   const lastErrors = useRef<Record<string, string>>({})
   useEffect(() => {
     const errors = { recognition: recognition.error || '', speech: speech.error || '', command: error }
@@ -451,6 +547,29 @@ export function VoiceTestPage({
     )
   return (
     <main className="voice-page">
+      {smartWindow && speechSettings.bargeIn && current && (
+        <DuplexVoice
+          key={`${state.generation}:${current.id}:${current.bidAttempt ?? 0}:${speechSettings.sttModel}:${speechSettings.provider}:${speechSettings.model}`}
+          orderId={current.id}
+          generation={state.generation}
+          revision={current.bidAttempt ?? 0}
+          price={current.bidResult === 'rejected' ? (current.bid ?? current.price) : current.price}
+          settings={speechSettings}
+          speech={speech}
+          narration={describeSmartOrder(
+            current,
+            { ...speechSettings, shortAnnouncement: true },
+            state.modalReason === 'nearby',
+          )}
+          isCurrent={() => isCurrentVoiceOrder(current.id, state.generation, current.bidAttempt ?? 0)}
+          onDecision={applyVoiceDecision}
+          onPhase={setDuplexPhase}
+          onClose={() =>
+            dispatch({ type: 'close', id: current.id, generation: state.generation, automatic: true })
+          }
+          onDiagnostic={(text, details) => dispatch({ type: 'diagnostic', text, details })}
+        />
+      )}
       <div className="voice-page-title">
         <div>
           <div className="eyebrow">СМАРТ-УВЕДОМЛЕНИЯ</div>
@@ -532,27 +651,27 @@ export function VoiceTestPage({
                 speechSettings.enabled && speechSettings.voiceControl && speechSettings.wakeWordEnabled,
               draft: wakeDraft,
               listening: recognition.status === 'listening',
-              supported: recognition.supported,
+              supported: feedRecognition.supported,
               error: wakePhase === 'error' ? recognition.error : '',
-              label: !recognition.supported
+              label: !feedRecognition.supported
                 ? 'Голосовой ввод недоступен'
                 : !speechSettings.enabled || !speechSettings.voiceControl || !speechSettings.wakeWordEnabled
-                  ? 'Включить «Эдик»'
+                  ? 'Включить «Дима»'
                   : wakePhase === 'error'
-                    ? 'Эдик · ошибка микрофона'
+                    ? 'Дима · ошибка микрофона'
                     : recognition.status === 'requesting'
-                      ? 'Эдик · разрешите микрофон'
+                      ? 'Дима · разрешите микрофон'
                       : pendingBid
-                        ? 'Эдик · ждём ответ пассажира'
+                        ? 'Дима · ждём ответ пассажира'
                         : state.activeId
-                          ? 'Эдик · активная поездка'
+                          ? 'Дима · активная поездка'
                           : smartWindow
-                            ? 'Эдик · смарт-уведомление'
+                            ? 'Дима · смарт-уведомление'
                             : wakePhase === 'command'
-                              ? `Слушаю команды · осталось ${wakeRemaining} с`
+                              ? wakeLabel
                               : speech.speaking
-                                ? 'Эдик · озвучиваю результат'
-                                : 'Скажите «Эдик»',
+                                ? 'Дима · озвучиваю результат'
+                                : 'Скажите «Дима»',
               onToggle: () => {
                 const wasEnabled =
                   speechSettings.enabled && speechSettings.voiceControl && speechSettings.wakeWordEnabled
@@ -570,7 +689,9 @@ export function VoiceTestPage({
             Нажмите на заказ, чтобы открыть предложение.
             <br />
             {speechSettings.listeningMode === 'smart'
-              ? 'Автомикрофон — максимум 15 секунд, включая паузу.'
+              ? speechSettings.bargeIn
+                ? 'Автомикрофон — до 44 секунд на предложение.'
+                : 'Автомикрофон — максимум 15 секунд, включая паузу.'
               : 'На паузе время ответа не истекает.'}
           </p>
         </section>
@@ -580,13 +701,14 @@ export function VoiceTestPage({
             <Mic size={18} />
           </div>
           <p className="voice-hint">
-            {speechSettings.enabled ? 'Помощник включён' : 'Включите «Эдик» на телефоне или в настройках.'} ·{' '}
+            {speechSettings.enabled ? 'Помощник включён' : 'Включите «Дима» на телефоне или в настройках.'} ·{' '}
             {speechSettings.listeningMode === 'smart' ? 'Ответ на смарт-уведомления' : 'Ручной микрофон'}
           </p>
           <button
-            className={`voice-microphone ${recognition.status !== 'idle' ? 'listening' : ''}`}
+            className={`voice-microphone ${recognition.status !== 'idle' || (smartWindow && speechSettings.bargeIn) ? 'listening' : ''}`}
             disabled={
-              !recognition.supported ||
+              (!recognition.supported &&
+                !(speechSettings.listeningMode === 'smart' && speechSettings.bargeIn)) ||
               !speechSettings.enabled ||
               !speechSettings.voiceControl ||
               busy ||
@@ -596,38 +718,46 @@ export function VoiceTestPage({
           >
             {recognition.status === 'idle' ? <Mic size={24} /> : <MicOff size={24} />}
             <strong>
-              {wakeEnabled
-                ? recognition.status === 'requesting'
-                  ? 'Разрешите микрофон для «эдик»'
-                  : wakePhase === 'command'
-                    ? `Слушаю команды · ${wakeRemaining} с`
-                    : wakePhase === 'error'
-                      ? 'Ошибка микрофона · выключить режим'
-                      : 'Слушаю «эдик» · выключить'
-                : speechSettings.listeningMode === 'smart' && !smartWindow
-                  ? 'Микрофон выключен · жду смарт-уведомление'
-                  : smartWindow && smartPhase === 'announcing'
-                    ? 'Озвучиваю смарт-уведомление…'
-                    : recognition.status === 'requesting'
-                      ? 'Разрешите микрофон'
-                      : recognition.status === 'listening'
-                        ? smartWindow
-                          ? smartPhase === 'simultaneous'
-                            ? 'Говорю и слушаю · можно сказать «бери»'
-                            : 'Слушаю заказ · нажмите, чтобы закрыть'
-                          : 'Слушаю… Нажмите, чтобы остановить'
-                        : smartWindow
-                          ? 'Смарт-уведомление · остановить'
-                          : 'Нажмите и говорите'}
+              {smartWindow && speechSettings.bargeIn
+                ? duplexPhase === 'preparing'
+                  ? 'Подготавливаю микрофон…'
+                  : duplexPhase === 'transcribing'
+                    ? 'Распознаю команду…'
+                    : duplexPhase === 'simultaneous'
+                      ? 'Говорю и слушаю · «Дима, бери»'
+                      : 'Слушаю · нажмите, чтобы закрыть'
+                : wakeEnabled
+                  ? recognition.status === 'requesting'
+                    ? 'Разрешите микрофон для «дима»'
+                    : wakePhase === 'command'
+                      ? wakeLabel
+                      : wakePhase === 'error'
+                        ? 'Ошибка микрофона · выключить режим'
+                        : 'Слушаю «дима» · выключить'
+                  : speechSettings.listeningMode === 'smart' && !smartWindow
+                    ? 'Микрофон выключен · жду смарт-уведомление'
+                    : smartWindow && smartPhase === 'announcing'
+                      ? 'Озвучиваю смарт-уведомление…'
+                      : recognition.status === 'requesting'
+                        ? 'Разрешите микрофон'
+                        : recognition.status === 'listening'
+                          ? smartWindow
+                            ? smartPhase === 'simultaneous'
+                              ? 'Говорю и слушаю · можно сказать «бери»'
+                              : 'Слушаю заказ · нажмите, чтобы закрыть'
+                            : 'Слушаю… Нажмите, чтобы остановить'
+                          : smartWindow
+                            ? 'Смарт-уведомление · остановить'
+                            : 'Нажмите и говорите'}
             </strong>
           </button>
           <p className="voice-hint">
-            {recognition.supported
+            {recognition.supported || (speechSettings.listeningMode === 'smart' && speechSettings.bargeIn)
               ? wakeEnabled
-                ? 'Скажите «Эдик», затем команду в течение 10 секунд. Можно сразу: «Эдик, возьми первый заказ». Микрофон слушает кодовое слово в фоне.'
+                ? 'Скажите «Дима, возьми первый заказ» или начните команду в течение 5 секунд после имени. Фраза завершается по паузе в речи; после ответа можно продолжить без имени в течение 8 секунд.'
                 : speechSettings.listeningMode === 'smart'
                   ? speechSettings.bargeIn
-                    ? 'Можно перебить объявление: «бери заказ», «принимай», «пропусти». Микрофон работает только для открытого смарт-уведомления, до 15 секунд.'
+                    ? 'Перебейте объявление: «Дима, бери», «Дима, пропусти», «Дима, повысь на 50 рублей». «Стоп» и «повтори» управляют озвучкой. Микрофон работает для открытого предложения до 44 секунд.'
                     : 'Сначала объявление, затем ответ: «бери заказ», «принимай», «пропусти». Окно — до 15 секунд.'
                   : 'Русский язык · микрофон включается только по кнопке'
               : 'В этом браузере нет SpeechRecognition. Используйте текстовый ввод или совместимый браузер.'}

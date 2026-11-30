@@ -1,4 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
+export interface RecognitionOptions {
+  onEnd: (reason: string) => void
+  onInterim?: (text: string) => void
+  onSpeechStart?: () => void
+  onSpeechEnd?: () => void
+  onMisfire?: () => void
+  processedInput?: boolean
+  quietSilence?: boolean
+  continuous?: boolean
+  endpointMode?: () => 'fast' | 'conversation'
+}
+export interface RecognitionInput {
+  supported: boolean
+  status: 'idle' | 'requesting' | 'listening'
+  error: string
+  interim: string
+  endpointed?: boolean
+  start: (onFinal: (text: string) => void, options?: RecognitionOptions) => void
+  stop: () => void
+}
 export interface RecognitionResult {
   isFinal: boolean
   0: { transcript: string }
@@ -64,16 +84,7 @@ export function useRecognition() {
     setStatus('idle')
     setInterim('')
   }
-  function start(
-    onFinal: (text: string) => void,
-    options?: {
-      onEnd: (reason: string) => void
-      onInterim?: (text: string) => void
-      processedInput?: boolean
-      quietSilence?: boolean
-      continuous?: boolean
-    },
-  ) {
+  function start(onFinal: (text: string) => void, options?: RecognitionOptions) {
     if (current.current) return
     const Constructor = recognitionConstructor()
     if (!Constructor) {

@@ -3,6 +3,7 @@ package simulation
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -15,7 +16,7 @@ import (
 )
 
 // SpeechServer is the local voice-lab TTS proxy. API keys never reach the browser.
-// Identical concurrent requests share a result; bounded MP3 caching removes TTS
+// Identical concurrent requests share a result; bounded audio caching removes TTS
 // generation from the playback path after prewarming.
 type SpeechServer struct {
 	base, key, model, voice string
@@ -25,6 +26,8 @@ type SpeechServer struct {
 	pending                 map[string]chan struct{}
 	last                    time.Time
 	calls                   int
+	sttWindow               time.Time
+	sttCalls                int
 }
 
 func NewSpeechServer() *SpeechServer {
@@ -49,23 +52,39 @@ func (s *SpeechServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Text string `json:"text"`
+		Text  string `json:"text"`
+		Model string `json:"model"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil || strings.TrimSpace(req.Text) == "" || len([]rune(req.Text)) > 700 {
 		fail(400, "Ожидается текст длиной 1–700 символов")
 		return
 	}
+	model, voice, format, contentType := s.model, s.voice, "mp3", "audio/mpeg"
+	if req.Model != "" {
+		model = req.Model
+		switch model {
+		case "google/gemini-3.1-flash-tts-preview":
+			voice, format, contentType = "Kore", "pcm", "audio/wav"
+		case "microsoft/mai-voice-2.1-flash":
+			voice = "ru-RU-Lev:MAI-Voice-2.1-Flash"
+		case "x-ai/grok-voice-tts-1.0":
+			voice = "eve"
+		default:
+			fail(400, "Неизвестная модель озвучки")
+			return
+		}
+	}
 	if s.key == "" {
 		fail(503, "Не настроен ключ DRIVEE_SPEECH_KEY или AI_API_KEY")
 		return
 	}
-	sum := sha256.Sum256([]byte(s.model + "|" + s.voice + "|" + req.Text))
+	sum := sha256.Sum256([]byte(model + "|" + voice + "|" + format + "|" + req.Text))
 	key := hex.EncodeToString(sum[:])
 	for {
 		s.mu.Lock()
 		if audio := s.cache[key]; audio != nil {
 			s.mu.Unlock()
-			w.Header().Set("Content-Type", "audio/mpeg")
+			w.Header().Set("Content-Type", contentType)
 			w.Header().Set("X-Speech-Cache", "hit")
 			w.Write(audio)
 			return
@@ -95,7 +114,7 @@ func (s *SpeechServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer func() { s.mu.Lock(); delete(s.pending, key); close(done); s.mu.Unlock() }()
 		break
 	}
-	body, _ := json.Marshal(map[string]string{"model": s.model, "voice": s.voice, "input": req.Text, "response_format": "mp3"})
+	body, _ := json.Marshal(map[string]string{"model": model, "voice": voice, "input": req.Text, "response_format": format})
 	upstream, err := http.NewRequestWithContext(r.Context(), http.MethodPost, strings.TrimRight(s.base, "/")+"/audio/speech", bytes.NewReader(body))
 	if err != nil {
 		fail(503, "Неверный URL озвучки")
@@ -114,10 +133,32 @@ func (s *SpeechServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(502, "Провайдер озвучки вернул ошибку. Проверьте ключ и баланс.")
 		return
 	}
-	audio, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
-	if err != nil || len(audio) == 0 || len(audio) > 1<<20 {
+	maxAudioBytes := 1 << 20
+	if format == "pcm" {
+		maxAudioBytes = 4 << 20
+	}
+	audio, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxAudioBytes)+1))
+	if err != nil || len(audio) == 0 || len(audio) > maxAudioBytes {
 		fail(502, "Некорректный ответ озвучки")
 		return
+	}
+	if format == "pcm" {
+		// Gemini returns raw signed 16-bit little-endian mono PCM at 24 kHz.
+		// Add a WAV header so HTMLAudioElement can decode the response.
+		header := make([]byte, 44)
+		copy(header, "RIFF")
+		binary.LittleEndian.PutUint32(header[4:], uint32(36+len(audio)))
+		copy(header[8:], "WAVEfmt ")
+		binary.LittleEndian.PutUint32(header[16:], 16)
+		binary.LittleEndian.PutUint16(header[20:], 1)
+		binary.LittleEndian.PutUint16(header[22:], 1)
+		binary.LittleEndian.PutUint32(header[24:], 24000)
+		binary.LittleEndian.PutUint32(header[28:], 48000)
+		binary.LittleEndian.PutUint16(header[32:], 2)
+		binary.LittleEndian.PutUint16(header[34:], 16)
+		copy(header[36:], "data")
+		binary.LittleEndian.PutUint32(header[40:], uint32(len(audio)))
+		audio = append(header, audio...)
 	}
 	s.mu.Lock()
 	if len(s.cache) >= 64 {
@@ -125,7 +166,7 @@ func (s *SpeechServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cache[key] = audio
 	s.mu.Unlock()
-	w.Header().Set("Content-Type", "audio/mpeg")
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Speech-Cache", "miss")
 	w.Header().Set("Server-Timing", "tts;dur="+strconv.FormatInt(time.Since(start).Milliseconds(), 10))
 	w.Write(audio)

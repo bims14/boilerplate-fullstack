@@ -1,6 +1,6 @@
 import { ChevronLeft, Play, Volume2, Mic, SlidersHorizontal, ScrollText } from 'lucide-react'
 import type { PhoneSettings } from './model'
-import type { SpeechSettings } from './speech'
+import { speechModels, type SpeechSettings } from './speech'
 export function BidTimingSettings({
   settings,
   onChange,
@@ -65,10 +65,9 @@ export function SmartNotificationControls({
       {(
         [
           ['bargeIn', 'Перебивать объявление голосом'],
-          ['duckSpeech', 'Приглушать озвучку при речи'],
           ['shortAnnouncement', 'Короткое объявление'],
           ['echoCancellation', 'Эхоподавление микрофона'],
-          ['wakeWordEnabled', 'Кодовое слово «эдик» в ленте'],
+          ['wakeWordEnabled', 'Кодовое слово «дима» в ленте'],
         ] as const
       ).map(([key, title]) => (
         <label className="speech-toggle" key={key}>
@@ -78,19 +77,21 @@ export function SmartNotificationControls({
           <input
             type="checkbox"
             role="switch"
-            checked={s[key]}
-            disabled={key === 'duckSpeech' && !s.bargeIn}
+            checked={key === 'echoCancellation' && s.bargeIn ? true : s[key]}
+            disabled={key === 'echoCancellation' && s.bargeIn}
             onChange={() => onChange({ ...s, [key]: !s[key] })}
           />
         </label>
       ))}
       <p className="voice-hint">
-        Кодовое слово требует фонового доступа к микрофону и может передавать звук сервису распознавания
-        браузера. После «эдик» есть 10 секунд для команды: «выбери первый заказ» или «повысь на 50 рублей на
-        первый заказ». Скрытие вкладки приостанавливает прослушивание. Коротко: цена, подача и время, если
-        включены. В режиме перебивания комментарий не озвучивается. При распознавании речи MP3 приглушается,
-        браузерный голос приостанавливается. Для динамика включите эхоподавление; результат зависит от
-        браузера и устройства. С гарнитурой его можно отключить.
+        В режиме смарт-уведомлений с перебиванием микрофон работает параллельно с озвучкой. Начало речи сразу
+        ставит объявление на паузу. Скажите «Дима, бери», «Дима, пропусти» или «Дима, повысь на 50 рублей».
+        «Стоп» останавливает озвучку, «повтори» запускает её заново. Непонятная команда возобновляет
+        объявление. Эхоподавление, подавление шума и регулировка усиления включены для этого режима. Локальный
+        Silero VAD выделяет реплики; аудио реплики передаётся через сервер в RouterAI. В ленте после «Дима»
+        есть 5 секунд на начало команды, завершение определяется паузой, а после ответа — 8 секунд на
+        продолжение. Максимальная речь — 60 секунд. Обращение «Дима» снижает риск реакции на фоновую речь, но
+        не определяет личность говорящего. Скрытие вкладки выключает микрофон.
       </p>
     </div>
   )
@@ -199,12 +200,23 @@ export function VoiceSettings({
             </select>
           </label>
           <SmartNotificationControls settings={s} onChange={onChange} />
+          <label className="speech-select">
+            Распознавание речи · RouterAI
+            <select
+              value={s.sttModel}
+              onChange={(e) => onChange({ ...s, sttModel: e.target.value as SpeechSettings['sttModel'] })}
+            >
+              <option value="openai/whisper-large-v3-turbo">Whisper Large v3 Turbo · основной</option>
+              <option value="openai/gpt-4o-mini-transcribe">GPT-4o mini Transcribe · дополнительный</option>
+            </select>
+          </label>
           <details className="voice-settings-help">
             <summary>Как включается микрофон</summary>
             <p>
               Кодовые слова требуют фонового микрофона. При скрытии вкладки прослушивание останавливается. У
-              смарт-уведомления приоритет; во время торгов и активной поездки фон выключен. Распознавание
-              может использовать сервис браузера.
+              смарт-уведомления приоритет; во время торгов и активной поездки фон выключен. В ленте
+              используется локальный VAD и RouterAI STT. Ручной ввод по кнопке сохраняет распознавание
+              браузера.
             </p>
           </details>
         </section>
@@ -265,10 +277,25 @@ export function VoiceSettings({
               value={s.provider}
               onChange={(e) => onChange({ ...s, provider: e.target.value as SpeechSettings['provider'] })}
             >
-              <option value="routerai">RouterAI · Eleven Flash v2.5</option>
+              <option value="routerai">RouterAI</option>
               <option value="browser">Браузер · без запроса к RouterAI</option>
             </select>
           </label>
+          {s.provider === 'routerai' && (
+            <label className="speech-select">
+              Модель Text to Speech
+              <select
+                value={s.model}
+                onChange={(e) => onChange({ ...s, model: e.target.value as SpeechSettings['model'] })}
+              >
+                {speechModels.map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button className="speech-preview" onClick={onPreview} disabled={!preview}>
             <Play size={15} />
             Прослушать пример
