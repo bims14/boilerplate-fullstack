@@ -1,6 +1,7 @@
 package simulation
 
 import (
+	"bufio"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -74,6 +75,7 @@ type ExperimentScenario struct {
 }
 
 // streamTable holds only a row at a time, including the multi-GB feed file.
+// The visitor may keep cell values. The row map is reused on the next record.
 func streamTable(dir, name string, visit func(row) (bool, error)) (Source, error) {
 	meta := Source{Name: name + ".csv"}
 	f, err := os.Open(filepath.Join(dir, meta.Name))
@@ -86,12 +88,14 @@ func streamTable(dir, name string, visit func(row) (bool, error)) (Source, error
 		return meta, err
 	}
 	meta.Bytes = info.Size()
-	reader := csv.NewReader(f)
+	reader := csv.NewReader(bufio.NewReaderSize(f, 256<<10))
 	header, err := reader.Read()
 	if err != nil {
 		return meta, err
 	}
 	header[0] = strings.TrimPrefix(header[0], "\ufeff")
+	reader.ReuseRecord = true
+	r := make(row, len(header))
 	for {
 		values, err := reader.Read()
 		if err == io.EOF {
@@ -100,7 +104,6 @@ func streamTable(dir, name string, visit func(row) (bool, error)) (Source, error
 		if err != nil {
 			return meta, err
 		}
-		r := row{}
 		for i, k := range header {
 			r[k] = values[i]
 		}
@@ -114,6 +117,7 @@ func streamTable(dir, name string, visit func(row) (bool, error)) (Source, error
 		}
 	}
 }
+
 const demoShiftID = "56726"
 
 func LoadShifts(dir string) ([]Shift, error) {

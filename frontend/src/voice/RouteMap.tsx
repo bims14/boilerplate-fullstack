@@ -60,6 +60,16 @@ const layers = [
 ]
 // Original Figma vector layers retain their intrinsic geometry.
 export function RouteMap({ order, smart = false }: { order: PhoneOrder; smart?: boolean }) {
+  if (order.market !== undefined) {
+    return (
+      <div className="phone-history-route">
+        <h2 id="phone-offer-title" aria-label={`Заказ #${order.id}`}>
+          {smart ? 'Смарт-уведомление' : 'Заказ'}
+        </h2>
+        <p>{order.from} → {order.to} · заказ №{order.id}</p>
+      </div>
+    )
+  }
   return (
     <div className="phone-route-map" role="img" aria-label={`Маршрут заказа: ${order.from} — ${order.to}`}>
       <div className="phone-map-canvas" role="img" aria-label={`Маршрут заказа: ${order.from} — ${order.to}`}>

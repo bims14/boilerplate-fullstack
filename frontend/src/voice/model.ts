@@ -1,4 +1,6 @@
 import type { CommandIntent } from '../sandbox/engine'
+import type { MarketContext } from './market'
+import { marketReplay } from './marketReplay.generated.ts'
 // Round increases up so a percentage uplift never falls back to the base fare.
 export function roundFare(price: number) {
   return Math.ceil(price / 10 - 1e-9) * 10
@@ -6,6 +8,7 @@ export function roundFare(price: number) {
 export function quickBidPrices(price: number) {
   return [5, 10, 20].map((percent) => roundFare(price * (1 + percent / 100)))
 }
+export const maximumBid = 10_000_000
 export function sampleBidDelay(minSeconds: number, maxSeconds: number, roll: number) {
   return Math.round((minSeconds + (maxSeconds - minSeconds) * Math.min(1, Math.max(0, roll))) * 1000)
 }
@@ -21,6 +24,7 @@ export interface PhoneOrder {
   comment: string
   customer: string
   avatar?: string
+  market?: MarketContext | null
   born: number
   expires: number
   status: 'feed' | 'accepted' | 'skipped' | 'bid' | 'done' | 'expired'
@@ -67,7 +71,15 @@ export function bidAcceptanceChance(original: number, offered: number): number {
   return 0.02
 }
 export function visibleOrders(s: PhoneState) {
-  return s.orders.filter((o) => o.status === 'feed' && o.expires > s.time && estimate(o, s.settings).fits)
+  const available = s.orders.filter(
+    (o) => o.status === 'feed' && o.expires > s.time && estimate(o, s.settings).fits,
+  )
+  if (s.historyFrame === undefined) return available
+  const byID = new Map(available.map((order) => [order.id, order]))
+  return marketReplay[s.historyFrame].orders.flatMap(({ id }) => {
+    const order = byID.get(id)
+    return order ? [order] : []
+  })
 }
 export function rankedOrders(s: PhoneState) {
   const feed = visibleOrders(s)
@@ -126,6 +138,7 @@ export interface PhoneState {
   modalReason?: 'profitable' | 'nearby'
   focusId?: string
   activeId?: string
+  historyFrame?: number
   phase: 'idle' | 'pickup' | 'trip'
   until: number
   alerted: string[]
@@ -145,6 +158,28 @@ export const defaultSettings: PhoneSettings = {
   nearbyKm: 0.5,
   bidDelayMin: 1,
   bidDelayMax: 3,
+}
+export const pricingPreferencesKey = 'drivee.pricing.v1'
+export function loadPricingPreferences() {
+  const { costPerKm, commission } = defaultSettings
+  const defaults = { costPerKm, commission }
+  try {
+    const saved = JSON.parse(localStorage.getItem(pricingPreferencesKey) || '{}')
+    if (!saved || typeof saved !== 'object') return defaults
+    for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
+      const value = saved[key]
+      if (
+        typeof value === 'number' &&
+        Number.isFinite(value) &&
+        value >= 0 &&
+        value <= (key === 'commission' ? 0.7 : maximumBid)
+      )
+        defaults[key] = value
+    }
+  } catch {
+    // A blocked or corrupted local store falls back to the demo preferences.
+  }
+  return defaults
 }
 const templates: Omit<PhoneOrder, 'id' | 'born' | 'expires' | 'status'>[] = [
   {
@@ -218,6 +253,42 @@ export function estimate(o: PhoneOrder, s: PhoneSettings) {
       'ordinary' | 'good' | 'great',
   }
 }
+export function assessFare(order: PhoneOrder, state: PhoneState) {
+  const current = estimate(order, state.settings)
+  const market = order.market
+  const range =
+    market?.low !== undefined && market.typical !== undefined && market.high !== undefined
+      ? { low: market.low, typical: market.typical, high: market.high }
+      : undefined
+  // The lower edge gives the driver a market-supported starting price without asking for the median.
+  const suggested = range && order.price < range.low ? roundFare(range.low) : undefined
+  const alternative = visibleOrders(state).reduce<
+    { order: PhoneOrder; net: number; rate: number; minutes: number } | undefined
+  >((best, other) => {
+    if (other.id === order.id) return best
+    const score = estimate(other, state.settings)
+    if (score.profit <= 0 || score.rate <= (best?.rate ?? current.rate)) return best
+    return { order: other, net: score.profit, rate: score.rate, minutes: other.pickupMin + other.tripMin }
+  }, undefined)
+  return {
+    current,
+    market,
+    range,
+    suggested: suggested !== undefined && suggested <= maximumBid ? suggested : undefined,
+    alternative,
+  }
+}
+
+function fareAdvice(order: PhoneOrder, state: PhoneState) {
+  const { current, range, suggested, alternative } = assessFare(order, state)
+  const net = `После комиссии и расходов останется около ${Math.round(current.profit)} ₽, это ${current.rate} ₽/ч за подачу и поездку.`
+  const comparison = alternative ? ` В ленте есть заказ с оценкой ${alternative.rate} ₽/ч.` : ''
+  if (!range) return `Для рыночной цены мало сопоставимых данных. ${net}${comparison}`
+  const price = suggested
+    ? `Ориентир встречной цены ${suggested} ₽. Цена пассажира ниже типичного диапазона.`
+    : `Обычный диапазон похожих поездок — от ${range.low} до ${range.high} ₽.`
+  return `${price} ${net}${comparison}`
+}
 function log(
   s: PhoneState,
   kind: PhoneLog['kind'],
@@ -246,6 +317,39 @@ function add(s: PhoneState, kind: 'next' | 'great' | 'nearby') {
   s.orders.push(o)
   log(s, 'incoming', `Новый заказ #${o.id} · ${o.price} ₽`, o.id)
 }
+function applyMarketFrame(s: PhoneState, index: number) {
+  const frame = marketReplay[index]
+  s.historyFrame = index
+  const visibleIds = new Set(frame.orders.map((order) => order.id))
+  for (const old of s.orders) {
+    if (old.status === 'feed' && !visibleIds.has(old.id)) old.status = 'expired'
+  }
+  const expires = marketReplay[index + 1]?.at ?? frame.at + 30
+  for (const offer of frame.orders) {
+    const old = s.orders.find((order) => order.id === offer.id)
+    if (old?.status === 'bid') {
+      old.expires = expires
+      continue
+    }
+    if (old && old.status !== 'feed' && old.status !== 'expired') continue
+    const order: PhoneOrder = {
+      ...offer,
+      born: old?.born ?? s.time,
+      expires,
+      status: 'feed',
+      from: `Зона ${offer.fromZone}`,
+      to: `Зона ${offer.toZone}`,
+      customer: 'Пассажир',
+      comment: '',
+    }
+    if (old) Object.assign(old, order)
+    else {
+      s.orders.push(order)
+      log(s, 'incoming', `Новый заказ #${order.id} · ${order.price} ₽`, order.id)
+    }
+  }
+}
+
 function reconcile(s: PhoneState, allowOffer: boolean) {
   if (s.modalId) {
     const o = s.orders.find((o) => o.id === s.modalId)
@@ -300,7 +404,7 @@ function reconcile(s: PhoneState, allowOffer: boolean) {
     }
   }
 }
-export function initialPhone(generation = 0): PhoneState {
+export function initialPhone(generation = 0, historical = false): PhoneState {
   const s: PhoneState = {
     time: 0,
     running: false,
@@ -317,14 +421,19 @@ export function initialPhone(generation = 0): PhoneState {
     rides: 0,
     tab: 'feed',
   }
-  add(s, 'next')
-  add(s, 'next')
-  s.focusId = s.orders[0].id
+  if (historical) applyMarketFrame(s, 0)
+  else {
+    add(s, 'next')
+    add(s, 'next')
+  }
+  s.focusId = s.orders[0]?.id
   return s
 }
 export type PhoneAction =
   | { type: 'diagnostic'; text: string; details?: Record<string, unknown> }
   | { type: 'toggle' }
+  | { type: 'source'; historical: boolean }
+  | { type: 'next-market-frame' }
   | { type: 'tick'; holdOffer?: boolean }
   | { type: 'inject'; kind: 'next' | 'great' | 'nearby' }
   | { type: 'select'; id: string }
@@ -362,7 +471,7 @@ function act(
     return 'Дождитесь ответа пассажира на отправленную ставку.'
   if (kind === 'accept') {
     takeOrder(s, o)
-    return `Заказ #${o.id} принят за ${o.price} ₽. Едем к отправителю.`
+    return `Заказ #${o.id} принят за ${o.price} ₽. Едем ${o.market === undefined ? 'к отправителю' : 'к пассажиру'}.`
   }
   if (kind === 'skip') {
     o.status = 'skipped'
@@ -376,7 +485,7 @@ function act(
     !Number.isFinite(price) ||
     Math.round(price) < (o.originalPrice ?? o.price) ||
     price <= 0 ||
-    price > 10000000
+    roundFare(price) > maximumBid
   )
     return 'Предложите цену не ниже исходной, до 10 000 000 ₽.'
   o.originalPrice ??= o.price
@@ -389,6 +498,7 @@ function act(
   if (s.modalId !== o.id) s.modalReason = undefined
   s.modalId = o.id
   s.modalUntil = undefined
+  if (o.market !== undefined) return `Демо-ставка ${o.bid} ₽ по #${o.id} отправлена. Ждём ответ.`
   return `Ставка ${o.bid} ₽ по #${o.id} отправлена. Шанс согласия ${Math.round(o.bidChance * 100)}%. Ждём ответ пассажира.`
 }
 function takeOrder(s: PhoneState, o: PhoneOrder) {
@@ -445,10 +555,14 @@ function finish(s: PhoneState) {
   log(s, 'action', `Заказ #${o.id} завершён · +${o.price} ₽`, o.id)
 }
 export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
-  if (a.type === 'reset') {
-    const fresh = initialPhone(state.generation + 1)
+  if (a.type === 'reset' || a.type === 'source') {
+    const historical = a.type === 'source' ? a.historical : state.historyFrame !== undefined
+    const fresh = initialPhone(state.generation + 1, historical)
+    if (a.type === 'source') fresh.settings = { ...state.settings }
     fresh.settings.bidDelayMin = state.settings.bidDelayMin
     fresh.settings.bidDelayMax = state.settings.bidDelayMax
+    fresh.settings.costPerKm = state.settings.costPerKm
+    fresh.settings.commission = state.settings.commission
     return fresh
   }
   if (a.type === 'tick' && !state.running) return state
@@ -498,7 +612,15 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
   if (a.type === 'bid-result') resolveBid(s, a)
   if (a.type === 'toggle') s.running = !s.running
   if (a.type === 'tab') s.tab = a.tab
-  if (a.type === 'inject') add(s, a.kind)
+  if (a.type === 'inject' && s.historyFrame === undefined) add(s, a.kind)
+  if (a.type === 'next-market-frame' && s.historyFrame !== undefined && !s.activeId &&
+      !s.orders.some((o) => o.status === 'bid')) {
+    const next = marketReplay[s.historyFrame + 1]
+    if (next) {
+      s.time = next.at
+      applyMarketFrame(s, s.historyFrame + 1)
+    }
+  }
   if (a.type === 'settings') applySettings(s, a.settings)
   if (a.type === 'select') {
     const o = s.orders.find((o) => o.id === a.id)
@@ -531,10 +653,16 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
       if (s.phase === 'pickup') {
         s.phase = 'trip'
         s.until = s.time + o.tripMin * 60
-        log(s, 'action', 'Посылка получена, едем к получателю', o.id)
+        log(s, 'action', o.market === undefined ? 'Посылка получена, едем к получателю' : 'Поездка началась', o.id)
       } else finish(s)
     }
-    if (s.time % 8 === 0 && s.orders.length < 50) add(s, s.orders.length % 5 === 4 ? 'great' : 'next')
+    if (s.historyFrame !== undefined) {
+      const next = marketReplay[s.historyFrame + 1]
+      if (next && s.time >= next.at) applyMarketFrame(s, s.historyFrame + 1)
+      if (!next && !s.activeId && s.time >= marketReplay[s.historyFrame].at + 30) s.running = false
+    } else if (s.time % 8 === 0 && s.orders.length < 50) {
+      add(s, s.orders.length % 5 === 4 ? 'great' : 'next')
+    }
   }
   if (a.type === 'command') {
     if (a.commandId) s.appliedVoiceCommands = [...s.appliedVoiceCommands.slice(-127), a.commandId]
@@ -590,10 +718,10 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
       response =
         o?.status === 'feed' && o.expires > s.time
           ? c.kind === 'suggest'
-            ? `Предлагаю ${roundFare(o.price * 1.05)} ₽ (+5%). Шанс согласия около ${Math.round(bidAcceptanceChance(o.price, roundFare(o.price * 1.05)) * 100)}%. Скажите «повысь на пять процентов».`
+            ? fareAdvice(o, s)
             : `Заказ #${o.id}: ${o.price} ₽, подача ${o.pickupMin} мин, ожидаемый доход ${estimate(o, s.settings).rate} ₽/ч.`
           : 'Этот заказ уже недоступен. Выберите заказ в ленте.'
-    log(s, 'assistant', response, a.orderId)
+    log(s, 'assistant', response, a.orderId, c.kind === 'suggest' ? { intent: 'suggest' } : undefined)
   }
   reconcile(s, !state.modalId && !state.activeId && !state.orders.some((o) => o.status === 'bid'))
   return s

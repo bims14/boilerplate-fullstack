@@ -12,7 +12,6 @@ import {
   Settings2,
 } from 'lucide-react'
 import {
-  advanceExperiment,
   createExperiment,
   historical,
   labReducer,
@@ -28,9 +27,10 @@ import {
   type World,
 } from './engine'
 import { ZoneMap } from './ZoneMap'
+import { ComparisonPanel } from './ComparisonPanel'
 import './lab.css'
 const money = (n: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(n)
-const signed = (n: number) => (n > 0 ? '+' : '') + money(n)
+const signed = (n: number) => (Math.round(n) > 0 ? '+' : '') + money(Math.round(n) || 0)
 const phaseLabels = {
   idle: 'Ожидание заказов',
   offered: 'Решение водителя',
@@ -50,6 +50,9 @@ async function getJSON<T>(path: string, signal: AbortSignal): Promise<T> {
     throw new Error(message)
   }
   return r.json() as Promise<T>
+}
+function loadScenario(id: string, signal: AbortSignal) {
+  return getJSON<Scenario>(`/api/v1/simulation/experiments/scenario?shift_id=${encodeURIComponent(id)}`, signal)
 }
 export function ExperimentApp() {
   const [shifts, setShifts] = useState<Shift[]>([]),
@@ -78,8 +81,10 @@ export function ExperimentApp() {
     const c = new AbortController()
     setScenario(null)
     setScenarioError('')
-    getJSON<Scenario>(`/api/v1/simulation/experiments/scenario?shift_id=${encodeURIComponent(id)}`, c.signal)
-      .then(setScenario)
+    loadScenario(id, c.signal)
+      .then((next) => {
+        if (!c.signal.aborted) setScenario(next)
+      })
       .catch((e: Error) => {
         if (!c.signal.aborted) setScenarioError(e.message)
       })
@@ -113,7 +118,7 @@ export function ExperimentApp() {
           )}
         </div>
       ) : (
-        <Laboratory key={scenario.shift.id} scenario={scenario} />
+        <Laboratory key={scenario.shift.id} scenario={scenario} shifts={shifts} />
       )}
     </div>
   )
@@ -130,10 +135,23 @@ function ShiftPicker({
 }) {
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
+  const [minRides, setMinRides] = useState('')
+  const [maxRides, setMaxRides] = useState('')
+  const min = minRides === '' ? 0 : Number(minRides)
+  const max = maxRides === '' ? Infinity : Number(maxRides)
+  const invalidRange =
+    !Number.isInteger(min) || min < 0 || (maxRides !== '' && !Number.isInteger(max)) || max < min
   const matches = useMemo(() => {
+    if (invalidRange) return []
     const term = query.trim()
-    return term ? shifts.filter((shift) => shift.id.includes(term) || shift.driver.includes(term)) : shifts
-  }, [shifts, query])
+    if (!term && min === 0 && max === Infinity) return shifts
+    return shifts.filter(
+      (shift) =>
+        shift.rides >= min &&
+        shift.rides <= max &&
+        (!term || shift.id.includes(term) || shift.driver.includes(term)),
+    )
+  }, [shifts, query, min, max, invalidRange])
   const pages = Math.max(1, Math.ceil(matches.length / shiftsPerPage))
   const currentPage = Math.min(page, pages - 1)
   const visible = matches.slice(currentPage * shiftsPerPage, (currentPage + 1) * shiftsPerPage)
@@ -154,6 +172,48 @@ function ShiftPicker({
             }}
           />
         </label>
+        <fieldset className="lab-picker-rides" aria-describedby={invalidRange ? 'lab-rides-error' : undefined}>
+          <legend>Количество поездок</legend>
+          <div>
+            <label>
+              От
+              <input
+                aria-label="Поездок от"
+                aria-invalid={invalidRange}
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1}
+                value={minRides}
+                onChange={(event) => {
+                  setMinRides(event.target.value)
+                  setPage(0)
+                }}
+              />
+            </label>
+            <label>
+              До
+              <input
+                aria-label="Поездок до"
+                aria-invalid={invalidRange}
+                type="number"
+                inputMode="numeric"
+                min={0}
+                step={1}
+                value={maxRides}
+                onChange={(event) => {
+                  setMaxRides(event.target.value)
+                  setPage(0)
+                }}
+              />
+            </label>
+          </div>
+          {invalidRange && (
+            <p id="lab-rides-error" role="status">
+              Укажи целые числа от нуля. «До» должно быть не меньше «От».
+            </p>
+          )}
+        </fieldset>
         <label>
           Историческая смена
           <select
@@ -216,7 +276,7 @@ function Settings({
     step: number
     percent?: boolean
   }[] = [
-    { key: 'seed', label: 'Seed — повторяемая случайность', min: 0, max: 2147483647, step: 1 },
+    { key: 'seed', label: 'Номер случайного сценария', min: 0, max: 2147483647, step: 1 },
     { key: 'costPerKm', label: 'Расходы, ₽/км', min: 0, max: 100, step: 1 },
     { key: 'commission', label: 'Комиссия, %', min: 0, max: 70, step: 1, percent: true },
     { key: 'fixedPerHour', label: 'Постоянные расходы, ₽/час линии', min: 0, max: 2000, step: 10 },
@@ -239,6 +299,8 @@ function Settings({
       percent: true,
     },
     { key: 'adherence', label: 'Следование рекомендациям, %', min: 0, max: 100, step: 5, percent: true },
+    { key: 'decisionInterval', label: 'Интервал поиска заказа, с', min: 1, max: 300, step: 1 },
+    { key: 'orderLifetime', label: 'Максимальный возраст заказа, с', min: 15, max: 1800, step: 1 },
     { key: 'minPrice', label: 'Минимальная цена в рекомендациях, ₽', min: 0, max: 10000, step: 50 },
     { key: 'minRate', label: 'Порог ожидаемого чистого дохода, ₽/ч', min: 0, max: 5000, step: 50 },
   ]
@@ -281,7 +343,8 @@ function Settings({
           </div>
           <p>
             Вероятности пока задаются вручную, без обучения на всей истории. Одинаковые случайные события
-            связаны с seed и ID заказа в обеих копиях.
+            связаны с номером сценария и ID заказа в обеих копиях. При увеличении возраста заказа
+            исторические отмены и закрытия продолжают действовать.
           </p>
           <div className="lab-modal-actions">
             <button type="button" className="secondary" onClick={onClose}>
@@ -319,13 +382,13 @@ function IncomeChart({
     <section className="lab-chart panel">
       <div className="lab-section-heading">
         <div>
-          <h2>Чистый доход за смену</h2>
+        <h2>Расчётный чистый доход за смену</h2>
           <p>Комиссия, пробег и постоянные расходы включены. Незавершённые поездки ещё не оплачены.</p>
         </div>
         <div className="chart-legend">
           <span className="history">История</span>
-          <span className="baseline">Обычный прогон</span>
-          <span className="smart">Рекомендации</span>
+          <span className="baseline">Ближайший заказ</span>
+          <span className="smart">Умная лента</span>
         </div>
       </div>
       <svg viewBox="0 0 980 215" role="img" aria-label="График накопленного чистого дохода трёх прогонов">
@@ -389,7 +452,6 @@ function Lane({
   config,
   time,
   color,
-  historyMode = false,
 }: {
   title: string
   subtitle: string
@@ -398,10 +460,14 @@ function Lane({
   config: Config
   time: number
   color: 'history' | 'baseline' | 'smart'
-  historyMode?: boolean
 }) {
   const m = world.metrics,
     order = scenario.orders.find((o) => o.id === world.current)
+  const finished = time >= scenario.duration
+  const interrupted = world.phase === 'trip' || world.phase === 'pickup'
+  const phase = finished
+    ? (interrupted ? 'Поездка не завершена' : 'Смена завершена')
+    : phaseLabels[world.phase]
   return (
     <article className={`lab-lane panel ${color}`}>
       <div className="lane-heading">
@@ -409,18 +475,18 @@ function Lane({
           <span className="lane-label">{subtitle}</span>
           <h2>{title}</h2>
         </div>
-        <span className={`lane-phase ${world.phase}`}>{phaseLabels[world.phase]}</span>
+        <span className={`lane-phase ${world.phase}`}>{phase}</span>
       </div>
       <div className="lane-money">
         <div>
-          <span>Чистый доход</span>
+          <span>{color === 'history' ? 'Фактическая выручка' : 'Выручка в модели'}</span>
           <strong>
-            {money(net(m, config, time))}
+            {money(m.gross)}
             <small>₽</small>
           </strong>
         </div>
         <div>
-          <span>За час линии</span>
+          <span>Доход с оценкой затрат за час смены</span>
           <strong>
             {money(netPerHour(m, config, time))}
             <small>₽/ч</small>
@@ -433,7 +499,7 @@ function Lane({
           Зона {world.zone}
           {order ? ` · заказ #${order.id}` : ''}
         </span>
-        <strong>{order ? `${order.from} → ${order.to} · ${order.price} ₽` : 'Водитель свободен'}</strong>
+        <strong>{order ? `${order.from} → ${order.to}` : finished ? 'До окончания смены' : 'Водитель свободен'}</strong>
       </div>
       <div className="lane-numbers">
         <div>
@@ -442,66 +508,27 @@ function Lane({
         </div>
         <div>
           <strong>{m.emptyKm.toFixed(1)} км</strong>
-          <span>пустой пробег</span>
+          <span>пробег до пассажиров</span>
         </div>
         <div>
           <strong>{Math.round(m.idleSeconds / 60)} мин</strong>
-          <span>простой и решения</span>
+          <span>{color === 'history' ? 'вне наблюдаемых поездок' : 'ожидание и решения'}</span>
         </div>
       </div>
-      {historyMode && (
-        <p className="lane-note">
-          Фактический заработок из завершённых ставок. Расходы оценены по тем же настройкам, что в симуляциях.
-        </p>
-      )}
     </article>
   )
 }
-function Laboratory({ scenario: s }: { scenario: Scenario }) {
+function Laboratory({ scenario: s, shifts }: { scenario: Scenario; shifts: Shift[] }) {
   const [state, dispatch] = useReducer(
     (e: Experiment, a: Parameters<typeof labReducer>[1]) => labReducer(e, a, s),
     s,
     createExperiment,
   )
-  const [settings, setSettings] = useState(false),
-    [left, setLeft] = useState<'history' | 'baseline'>('history'),
-    [showMethod, setShowMethod] = useState(false)
-  const [batch, setBatch] = useState<{ key: string; values: number[] } | null>(null)
-  const [batchBusy, setBatchBusy] = useState(false)
-  const batchEpoch = useRef({ value: 0 })
+  const [settings, setSettings] = useState(false)
+  const [showMethod, setShowMethod] = useState(false)
+  const [eventRun, setEventRun] = useState<'all' | 'baseline' | 'smart'>('all')
+  const [eventLimit, setEventLimit] = useState(50)
   const configKey = JSON.stringify(state.config)
-  useEffect(() => {
-    const epoch = batchEpoch.current
-    epoch.value++
-    setBatchBusy(false)
-    return () => {
-      epoch.value++
-    }
-  }, [configKey])
-  async function repeatSeeds() {
-    const epoch = ++batchEpoch.current.value,
-      key = configKey,
-      values: number[] = []
-    setBatchBusy(true)
-    try {
-      for (let i = 0; i < 5; i++) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 0))
-        if (epoch !== batchEpoch.current.value) return
-        const trial = advanceExperiment(
-          { ...createExperiment(s, { ...state.config, seed: state.config.seed + i }), running: true },
-          s,
-          s.duration,
-        )
-        values.push(
-          net(trial.smart.metrics, trial.config, trial.time) -
-            net(trial.baseline.metrics, trial.config, trial.time),
-        )
-      }
-      if (epoch === batchEpoch.current.value) setBatch({ key, values })
-    } finally {
-      if (epoch === batchEpoch.current.value) setBatchBusy(false)
-    }
-  }
   const history = useMemo(() => historical(s, state.time), [s, state.time])
   useEffect(() => {
     if (!state.running) return
@@ -510,14 +537,14 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
   }, [state.running, state.speed])
   const smartNet = net(state.smart.metrics, state.config, state.time),
     baseNet = net(state.baseline.metrics, state.config, state.time),
-    historyNet = net(history.metrics, state.config, state.time)
+    grossGap = state.baseline.metrics.gross - history.metrics.gross
   const events = useMemo(
     () =>
       [
-        ...state.baseline.events.map((e) => ({ ...e, run: 'Обычный' })),
-        ...state.smart.events.map((e) => ({ ...e, run: 'Рекомендации' })),
-      ].sort((a, b) => b.at - a.at),
-    [state.baseline.events, state.smart.events],
+        ...(eventRun !== 'smart' ? state.baseline.events.toReversed().map((e) => ({ ...e, run: 'Ближайший заказ' })) : []),
+        ...(eventRun !== 'baseline' ? state.smart.events.toReversed().map((e) => ({ ...e, run: 'Умная лента' })) : []),
+      ].sort((a, b) => a.at - b.at),
+    [eventRun, state.baseline.events, state.smart.events],
   )
   const candidates = state.smart.alternatives
   function exportRun() {
@@ -572,8 +599,13 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
             {s.shift.start.slice(0, 10)} · {timeLabel(s, 0)}–{timeLabel(s, s.duration)}
           </span>
         </div>
-        <span className="lab-seed">Seed {state.config.seed}</span>
-        <button className="lab-method-button" onClick={() => setShowMethod(!showMethod)}>
+        <span className="lab-seed">Случайный сценарий №{state.config.seed}</span>
+        <button
+          className="lab-method-button"
+          aria-expanded={showMethod}
+          aria-controls="lab-method"
+          onClick={() => setShowMethod(!showMethod)}
+        >
           <Info size={16} />
           Как считаем
           <ChevronDown size={14} />
@@ -582,27 +614,31 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
       <div className="lab-assumption">
         <Info size={15} />
         <p>
-          Сценарная оценка. Реакции и получение заказа моделируются, остальные водители следуют истории. Рост
-          дохода требует проверки в реальном эксперименте.
+          Факт взят из данных. В двух моделях вероятность отклика, получение заказа и срок его доступности
+          заданы в «Условиях». Закрытия конкурентами взяты из истории. Итог относится к выбранному сценарию.
+          Эффект на реальных сменах предстоит проверить.
         </p>
       </div>
       <section className="lab-kpis">
         <div className="panel">
-          <span>Эффект рекомендаций в модели</span>
+          <span>Разница двух моделей</span>
           <strong className={smartNet - baseNet >= 0 ? 'positive' : 'negative'}>
             {signed(smartNet - baseNet)} ₽
           </strong>
-          <p>Рекомендации минус обычный прогон</p>
+          <p>Умная лента − ближайший заказ, с оценкой затрат</p>
         </div>
         <div className="panel">
-          <span>Чистый доход с рекомендациями</span>
+          <span>Расчётный доход с умной лентой</span>
           <strong>{money(netPerHour(state.smart.metrics, state.config, state.time))} ₽/ч</strong>
-          <p>За всё время на линии</p>
+          <p>За час смены с оценкой затрат и ожиданием</p>
         </div>
         <div className="panel">
-          <span>Расхождение обычной модели с историей</span>
-          <strong>{signed(baseNet - historyNet)} ₽</strong>
-          <p>Проверка достоверности, а не эффект помощника</p>
+          <span>Отклонение контрольного прогона</span>
+          <strong>{signed(grossGap)} ₽</strong>
+          <p>
+            Выручка · ближайший заказ − история
+            {history.metrics.gross > 0 && ` · ${signed((100 * grossGap) / history.metrics.gross)}%`}
+          </p>
         </div>
       </section>
       <section className="lab-player panel">
@@ -651,31 +687,28 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
           <RotateCcw size={17} />
         </button>
       </section>
-      <div className="lab-lane-controls">
-        <div>
-          <button className={left === 'history' ? 'active' : ''} onClick={() => setLeft('history')}>
-            История
-          </button>
-          <button className={left === 'baseline' ? 'active' : ''} onClick={() => setLeft('baseline')}>
-            Обычный прогон
-          </button>
-        </div>
-        <span>Слева — ориентир. Справа — новая стратегия.</span>
-      </div>
-      <section className="lab-lanes">
+      <section className="lab-lanes" aria-label="История и две модельные стратегии">
         <Lane
-          title={left === 'history' ? 'Как было в данных' : 'Обычный выбор'}
-          subtitle={left === 'history' ? 'ИСТОРИЧЕСКАЯ ЛИНИЯ' : 'КОНТРОЛЬНАЯ СИМУЛЯЦИЯ'}
-          world={left === 'history' ? history : state.baseline}
+          title="История"
+          subtitle="ФАКТИЧЕСКАЯ СМЕНА"
+          world={history}
           scenario={s}
           config={state.config}
           time={state.time}
-          color={left}
-          historyMode={left === 'history'}
+          color="history"
         />
         <Lane
-          title="С выгодными поездками"
-          subtitle="ЭКСПЕРИМЕНТАЛЬНАЯ ЛИНИЯ"
+          title="Ближайший заказ"
+          subtitle="КОНТРОЛЬНЫЙ ПРОГОН"
+          world={state.baseline}
+          scenario={s}
+          config={state.config}
+          time={state.time}
+          color="baseline"
+        />
+        <Lane
+          title="Умная лента"
+          subtitle="ПРОГОН С РЕКОМЕНДАЦИЯМИ"
           world={state.smart}
           scenario={s}
           config={state.config}
@@ -683,30 +716,51 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
           color="smart"
         />
       </section>
-      <IncomeChart state={state} scenario={s} onSeek={(time) => dispatch({ type: 'seek', time })} />
-      <section className="lab-repeat panel">
-        <div>
-          <h2>Устойчивость на пяти seed</h2>
-          <p>
-            Одна смена и те же условия, пять парных повторов. Это диапазон сценариев, не доверительный
-            интервал.
-          </p>
-          {batch?.key === configKey && (
-            <strong>
-              Разница чистого дохода: {signed(Math.min(...batch.values))}…{signed(Math.max(...batch.values))}{' '}
-              ₽ · средняя {signed(batch.values.reduce((a, b) => a + b, 0) / batch.values.length)} ₽
-            </strong>
-          )}
+      <section className="lab-difference panel" aria-label="Первое расхождение">
+        <div className="lab-section-heading">
+          <div>
+            <h2>Первое расхождение в выборе</h2>
+            <p>Сравниваем первый момент, когда стратегии предложили разные заказы или только одна из них показала предложение.</p>
+          </div>
+          <button
+            className="secondary"
+            onClick={() => dispatch({ type: 'firstDifference' })}
+            disabled={!state.firstDifference && state.time >= s.duration}
+          >
+            Показать первое расхождение
+          </button>
         </div>
-        <button className="secondary" disabled={batchBusy} onClick={() => void repeatSeeds()}>
-          {batchBusy ? 'Считаем 5 повторов…' : 'Проверить 5 seed'}
-        </button>
+        {state.firstDifference ? (
+          <>
+            <p className="lab-result-line">{timeLabel(s, state.firstDifference.at)}</p>
+            <div className="lab-difference-options">
+              {([
+                ['Ближайший заказ', state.firstDifference.baseline],
+                ['Умная лента', state.firstDifference.smart],
+              ] as const).map(([title, offer]) => (
+                <div key={title}>
+                  <span>{title}</span>
+                  <strong>{offer ? `Заказ #${offer.orderId}` : 'Без предложения в этот момент'}</strong>
+                  {offer && <p>{offer.text} · {offer.reason}</p>}
+                </div>
+              ))}
+            </div>
+            {!state.firstDifference.smart && state.firstDifference.smartAvailable > 0 && state.firstDifference.smartRanked === 0 && (
+              <p className="lab-footnote">В момент выбора ни один доступный заказ не прошёл фильтры умной ленты.</p>
+            )}
+          </>
+        ) : (
+          <p className="lab-footnote" role="status">
+            {state.time >= s.duration ? 'За эту смену предложения двух стратегий совпали.' : 'Запустите поиск или продолжите прогон.'}
+          </p>
+        )}
       </section>
-      <section className="lab-metrics panel">
+      <IncomeChart state={state} scenario={s} onSeek={(time) => dispatch({ type: 'seek', time })} />
+      <section className="lab-metrics lab-shift-results panel">
         <div className="lab-section-heading">
           <div>
             <h2>Результат на одинаковом времени</h2>
-            <p>Только завершённые поездки приносят выручку; затраты начисляются по мере движения.</p>
+            <p>Выручка начисляется после завершения поездки. Затраты во всех трёх линиях оценены по «Условиям».</p>
           </div>
           <span>{Math.round(state.time / 60)} мин на линии</span>
         </div>
@@ -716,11 +770,11 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
               <tr>
                 <th>Линия</th>
                 <th>Выручка</th>
-                <th>Чистый доход</th>
-                <th>₽/час линии</th>
+                <th>Доход с оценкой затрат</th>
+                <th>Доход за час смены</th>
                 <th>Поездки</th>
                 <th>Подача</th>
-                <th>Простой</th>
+                <th>Вне поездок и подачи</th>
                 <th>Ожидание пассажира</th>
               </tr>
             </thead>
@@ -728,15 +782,15 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
               {(
                 [
                   { name: 'История', m: history.metrics },
-                  { name: 'Обычный прогон', m: state.baseline.metrics },
-                  { name: 'Рекомендации', m: state.smart.metrics },
+                  { name: 'Ближайший заказ', m: state.baseline.metrics },
+                  { name: 'Умная лента', m: state.smart.metrics },
                 ] as { name: string; m: Metrics }[]
               ).map((row) => (
                 <tr key={row.name}>
                   <th>{row.name}</th>
                   <td>{money(row.m.gross)} ₽</td>
                   <td>{money(net(row.m, state.config, state.time))} ₽</td>
-                  <td>{money(netPerHour(row.m, state.config, state.time))}</td>
+                  <td>{money(netPerHour(row.m, state.config, state.time))} ₽/ч</td>
                   <td>{row.m.completed}</td>
                   <td>{row.m.emptyKm.toFixed(1)} км</td>
                   <td>{Math.round(row.m.idleSeconds / 60)} мин</td>
@@ -756,12 +810,13 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
           отличаться.
         </p>
       </section>
+      <ComparisonPanel key={configKey} scenario={s} shifts={shifts} config={state.config} load={loadScenario} />
       <div className="lab-bottom">
         <section className="lab-decisions panel">
           <div className="lab-section-heading">
             <div>
               <h2>Подборка к последнему решению</h2>
-              <p>До трёх ближайших заказов по условиям. Выше заказ с большей расчётной выручкой за час.</p>
+              <p>До трёх ближайших заказов. Оценка ₽/ч учитывает цену пассажира, время подачи и поездки.</p>
             </div>
           </div>
           {state.smart.availableOptions > 0 && (
@@ -783,7 +838,7 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
             ))
           ) : (
             <p className="lab-empty">
-              {state.time < 15
+              {state.time < state.config.decisionInterval
                 ? 'Запустите эксперимент. Подборка появится при первом решении свободного водителя.'
                 : 'В момент последнего решения не было подходящих заказов.'}
             </p>
@@ -800,14 +855,29 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
             <div>
               <h2>
                 <Activity size={16} />
-                Точки расхождения
+                Журнал двух прогонов
               </h2>
-              <p>Откройте событие, чтобы вернуться к этому моменту.</p>
+              <p>События в порядке времени. Нажмите на запись, чтобы перемотать смену.</p>
             </div>
           </div>
+          <label className="lab-event-filter">
+            Прогон
+            <select
+              value={eventRun}
+              onChange={(e) => {
+                const value = e.target.value
+                setEventRun(value === 'baseline' || value === 'smart' ? value : 'all')
+                setEventLimit(50)
+              }}
+            >
+              <option value="all">Оба прогона</option>
+              <option value="baseline">Ближайший заказ</option>
+              <option value="smart">Умная лента</option>
+            </select>
+          </label>
           <div className="lab-events-list">
             {events.length ? (
-              events.slice(0, 50).map((e, i) => (
+              events.slice(0, eventLimit).map((e, i) => (
                 <button
                   key={`${e.run}-${e.at}-${e.type}-${i}`}
                   onClick={() => dispatch({ type: 'seek', time: e.at })}
@@ -823,13 +893,14 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
                 </button>
               ))
             ) : (
-              <p className="lab-empty">События появятся после запуска.</p>
+              <p className="lab-empty">{state.time ? 'В выбранном прогоне пока нет событий.' : 'События появятся после запуска.'}</p>
             )}
           </div>
+          {events.length > eventLimit && <button className="secondary" onClick={() => setEventLimit((n) => n + 50)}>Показать ещё события</button>}
         </section>
       </div>
       {showMethod && (
-        <section className="lab-method panel">
+        <section className="lab-method panel" id="lab-method">
           <h2>Что известно и что мы моделируем</h2>
           <p>
             История: фактические ставки, времена принятия и завершения, цены и снимки ленты выбранного
@@ -849,7 +920,8 @@ function Laboratory({ scenario: s }: { scenario: Scenario }) {
             300 м. Неизвестные зоны исключаются из модельного выбора: {s.excludedZones} заказов. Геометрия на
             схеме условная. Реакция водителя {Math.round(state.config.acceptProbability * 100)}%, получение
             заказа {Math.round(state.config.winProbability * 100)}%, следование рекомендациям{' '}
-            {Math.round(state.config.adherence * 100)}% — допущения, а не обученные вероятности.
+            {Math.round(state.config.adherence * 100)}% заданы в условиях модели. Поиск идёт каждые{' '}
+            {state.config.decisionInterval} с. Возраст заказа ограничен {state.config.orderLifetime} с.
           </p>
           <p>
             Время решения и простоя включено в час линии. Скорость подачи одинакова при оценке и движении:{' '}

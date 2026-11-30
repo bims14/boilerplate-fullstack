@@ -297,6 +297,7 @@ export function parseFastCommand(text: string): PhoneCommandIntent {
     'сколько поставить': 'suggest',
     'подскажи ставку': 'suggest',
     'какую цену предложить': 'suggest',
+    'сколько стоит заказ': 'suggest',
     'сбрось фильтры': 'reset',
     'сбрось условия': 'reset',
     'сбросить условия': 'reset',

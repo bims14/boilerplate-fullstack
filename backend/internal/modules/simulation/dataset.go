@@ -18,14 +18,15 @@ import (
 )
 
 type Order struct {
-	ID          string  `json:"id"`
-	At          int     `json:"at"`
-	From        int     `json:"from"`
-	To          int     `json:"to"`
-	Distance    float64 `json:"distance"`
-	Duration    int     `json:"duration"`
-	Price       float64 `json:"price"`
-	Recommended float64 `json:"recommended"`
+	ID          string          `json:"id"`
+	At          int             `json:"at"`
+	From        int             `json:"from"`
+	To          int             `json:"to"`
+	Distance    float64         `json:"distance"`
+	Duration    int             `json:"duration"`
+	Price       float64         `json:"price"`
+	Recommended float64         `json:"recommended"`
+	Market      *CityPriceRange `json:"market,omitempty"`
 }
 type Zone struct {
 	ID     int `json:"id"`
@@ -126,7 +127,12 @@ func Load(dir string) (*Dataset, error) {
 				return fmt.Errorf("orders must start with the earliest timestamp")
 			}
 			if offset <= 3600 {
-				d.Orders = append(d.Orders, Order{r["order_id"], offset, integer(r, "from_zone"), integer(r, "to_zone"), number(r, "trip_distance_m") / 1000, max(1, integer(r, "trip_duration_s")), number(r, "passenger_price"), number(r, "recommended_price")})
+				price := number(r, "passenger_price")
+				d.Orders = append(d.Orders, Order{
+					ID: r["order_id"], At: offset, From: integer(r, "from_zone"), To: integer(r, "to_zone"),
+					Distance: number(r, "trip_distance_m") / 1000, Duration: max(1, integer(r, "trip_duration_s")),
+					Price: price, Recommended: price,
+				})
 			}
 			return nil
 		}},
@@ -185,6 +191,20 @@ func Load(dir string) (*Dataset, error) {
 	}
 	if len(d.Orders) == 0 {
 		return nil, fmt.Errorf("orders.csv has no orders in the first hour")
+	}
+	market, err := loadCityMarket(dir, start, d.OfferPolicy.MaxBidIncrease)
+	if err != nil {
+		return nil, err
+	}
+	if len(market.orders) > 0 {
+		d.Start = market.start.Format("2006-01-02T15:04:05")
+		d.Orders = market.orders
+		for zone := range zoneDemand {
+			zoneDemand[zone] = market.demand[zone]
+		}
+		for zone, orders := range market.demand {
+			zoneDemand[zone] = orders
+		}
 	}
 	sort.Slice(d.Orders, func(i, j int) bool { return d.Orders[i].At < d.Orders[j].At })
 	d.Duration = min(3600, d.Orders[len(d.Orders)-1].At)

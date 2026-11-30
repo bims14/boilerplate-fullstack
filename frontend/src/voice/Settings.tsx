@@ -338,7 +338,7 @@ export function VoiceSettings({
             Сбросить фильтры
           </button>
           <p className="voice-hint">
-            Фильтры меняют ленту. Пороги дохода учитывают цену, комиссию, расходы, подачу и время поездки.
+            Комиссия и расходы участвуют в расчёте суммы, которая останется водителю, и в сравнении заказов.
           </p>
           <h3>Торги с пассажиром</h3>
           <BidTimingSettings settings={bidSettings} onChange={onBidSettings} />

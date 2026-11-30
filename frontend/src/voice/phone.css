@@ -628,6 +628,37 @@
 .phone-offer-actions {
   padding: 16px 20px 0;
 }
+.phone-history-route {
+  padding: 12px 20px;
+  background: #eef3e8;
+}
+.phone-history-route h2,
+.phone-history-route p {
+  margin: 0;
+}
+.phone-history-route h2 {
+  margin-bottom: 4px;
+  font-size: 18px;
+}
+.phone-fare-guide {
+  margin-bottom: 14px;
+  padding: 12px;
+  border-radius: 14px;
+  background: #f2f6ec;
+  color: var(--phone-ink);
+}
+.phone-fare-guide p {
+  margin: 5px 0 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.phone-fare-guide button {
+  margin-top: 8px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+}
 .phone-offer-actions .phone-accept {
   display: flex;
   justify-content: center;

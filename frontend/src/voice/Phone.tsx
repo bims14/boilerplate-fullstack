@@ -1,6 +1,8 @@
 import { CircleDollarSign, Route } from 'lucide-react'
 import {
   estimate,
+  assessFare,
+  maximumBid,
   roundFare,
   quickBidPrices,
   filterSummary,
@@ -12,6 +14,7 @@ import {
 } from './model'
 import { useEffect, useRef, useState, type Dispatch } from 'react'
 import { RouteMap } from './RouteMap'
+import { marketReplay } from './marketReplay.generated'
 
 function DesignIcon({ name }: { name: string }) {
   return <img className="phone-design-icon" src={`/voice/${name}.svg`} alt="" />
@@ -27,6 +30,7 @@ function VoiceWave() {
 }
 
 function OrderInfo({ order: o, compact = false }: { order: PhoneOrder; compact?: boolean }) {
+  const historical = o.market !== undefined
   return (
     <div className={`phone-order-info ${compact ? 'compact' : ''}`}>
       <div className="phone-customer">
@@ -36,11 +40,15 @@ function OrderInfo({ order: o, compact = false }: { order: PhoneOrder; compact?:
           <span>{o.customer[0]}</span>
         )}
         <small>{o.customer}</small>
-        <small>
-          <DesignIcon name="rating" />
-          5,0
-        </small>
-        <small>Только что</small>
+        {!historical && (
+          <>
+            <small>
+              <DesignIcon name="rating" />
+              5,0
+            </small>
+            <small>Только что</small>
+          </>
+        )}
       </div>
       <div className="phone-addresses">
         <strong>
@@ -54,13 +62,15 @@ function OrderInfo({ order: o, compact = false }: { order: PhoneOrder; compact?:
         <div className="phone-price">
           <strong>{o.price} ₽</strong>
           <span className="phone-distance">~{o.tripKm.toLocaleString('ru-RU')} км</span>
-          <span className="phone-transfer">
-            <DesignIcon name={compact ? 'courier' : 'transfer'} />
-            <span>{compact ? 'Курьер' : 'Перевод'}</span>
-          </span>
+          {!historical && (
+            <span className="phone-transfer">
+              <DesignIcon name={compact ? 'courier' : 'transfer'} />
+              <span>{compact ? 'Курьер' : 'Перевод'}</span>
+            </span>
+          )}
         </div>
       </div>
-      <p className="phone-comment">{o.comment}</p>
+      {o.comment && <p className="phone-comment">{o.comment}</p>}
     </div>
   )
 }
@@ -75,6 +85,9 @@ function OfferDialog({
 }) {
   const pending = order.status === 'bid'
   const smart = Boolean(state.modalReason)
+  const { current, market, range, suggested, alternative } = assessFare(order, state)
+  const canUseFare =
+    suggested !== undefined && !(order.bidResult === 'rejected' && order.bid === suggested)
   const prices = quickBidPrices(order.bidResult === 'rejected' ? (order.bid ?? order.price) : order.price)
   const [editing, setEditing] = useState(false)
   const [offerPrice, setOfferPrice] = useState(String(prices[0]))
@@ -84,7 +97,7 @@ function OfferDialog({
     offerPrice.trim() !== '' &&
     Number.isFinite(roundedPrice) &&
     Number(offerPrice) >= (order.originalPrice ?? order.price) &&
-    roundedPrice <= 10000000
+    roundedPrice <= maximumBid
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
     dialog.current?.focus()
@@ -140,6 +153,57 @@ function OfferDialog({
               </div>
             ) : (
               <>
+                <div className="phone-fare-guide">
+                  <strong>
+                    {suggested !== undefined
+                      ? `Ориентир встречной цены · ${suggested} ₽`
+                      : !range
+                        ? 'Рыночная оценка недоступна'
+                        : order.price > range.high
+                          ? 'Цена пассажира выше обычного диапазона'
+                          : 'Цена пассажира в обычном диапазоне'}
+                  </strong>
+                  {range && (
+                    <p>
+                      Похожие завершённые поездки: {range.low}–{range.high} ₽, медиана {range.typical} ₽.
+                    </p>
+                  )}
+                  {market && (
+                    <p>
+                      В зоне подачи за 15 минут с {market.slot.slice(11, 16)}: {market.orders} заказов,
+                      {' '}{market.drivers} водителей в ленте.
+                    </p>
+                  )}
+                  <p>
+                    Подача {order.pickupMin.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мин +
+                    поездка {' '}{order.tripMin.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мин.
+                    По цене пассажира останется около {Math.round(current.profit)} ₽
+                    ({current.rate} ₽/ч) после комиссии и расходов.
+                  </p>
+                  {alternative && (
+                    <>
+                      <p>
+                        В текущей ленте есть заказ с более высокой оценкой ·
+                        {' '}{Math.round(alternative.net)} ₽ после расходов за
+                        {' '}{Math.round(alternative.minutes)} мин ({alternative.rate} ₽/ч).
+                      </p>
+                      <button type="button" onClick={() => dispatch({ type: 'select', id: alternative.order.id })}>
+                        Открыть другой заказ
+                      </button>
+                    </>
+                  )}
+                  {canUseFare && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOfferPrice(String(suggested))
+                        setEditing(true)
+                      }}
+                    >
+                      Подставить {suggested} ₽
+                    </button>
+                  )}
+                </div>
                 {order.bidResult === 'rejected' && (
                   <p className="phone-bid-caption" role="status">
                     Пассажир отклонил {order.bid} ₽. Предложите другую цену.
@@ -178,7 +242,7 @@ function OfferDialog({
                         type="number"
                         inputMode="numeric"
                         min={roundFare(order.originalPrice ?? order.price)}
-                        max="10000000"
+                        max={maximumBid}
                         step="any"
                         value={offerPrice}
                         onChange={(e) => setOfferPrice(e.target.value)}
@@ -247,7 +311,10 @@ export function Phone({
   )
   const isFeed = s.tab === 'feed' || s.tab === 'priority'
   const answering = Boolean(voice?.speaking && !modal)
-  const time = `09:${String(41 + Math.floor(s.time / 60)).padStart(2, '0')}`
+  const time =
+    s.historyFrame !== undefined
+      ? marketReplay[s.historyFrame].timestamp.slice(11, 16)
+      : `09:${String(41 + Math.floor(s.time / 60)).padStart(2, '0')}`
   return (
     <div className="phone-device">
       <div className="phone-screen">
@@ -319,7 +386,11 @@ export function Phone({
                 )}
                 {active && (
                   <div className="phone-active-order">
-                    <span>{s.phase === 'pickup' ? 'Едем к отправителю' : 'Едем к получателю'}</span>
+                    <span>
+                      {active.market === undefined
+                        ? s.phase === 'pickup' ? 'Едем к отправителю' : 'Едем к получателю'
+                        : s.phase === 'pickup' ? 'Едем к пассажиру' : 'Поездка началась'}
+                    </span>
                     <strong>
                       Заказ #{active.id} · {active.price} ₽
                     </strong>

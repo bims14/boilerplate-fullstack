@@ -18,6 +18,8 @@ import {
   estimate,
   visibleOrders,
   loadBidTiming,
+  loadPricingPreferences,
+  pricingPreferencesKey,
   rankedOrders,
   type PhoneAction,
 } from './model'
@@ -32,6 +34,7 @@ import { DuplexVoice, type DuplexPhase, type VoiceDecision } from './DuplexVoice
 import { useSpeech } from './useSpeech'
 import { canAnnounce, describeSmartOrder, loadSpeechSettings, parseFastCommand } from './speech'
 import { VoiceSettings } from './Settings'
+import { marketReplay } from './marketReplay.generated'
 import type { CommandIntent } from '../sandbox/engine'
 import './voice.css'
 import './phone.css'
@@ -45,7 +48,7 @@ export function VoiceTestPage({
 }) {
   const [state, reduce] = useReducer(phoneReducer, undefined, () => {
       const s = initialPhone()
-      Object.assign(s.settings, loadBidTiming())
+      Object.assign(s.settings, loadBidTiming(), loadPricingPreferences())
       return s
     }),
     [text, setText] = useState(''),
@@ -98,6 +101,14 @@ export function VoiceTestPage({
       /* private storage */
     }
   }, [state.settings.bidDelayMin, state.settings.bidDelayMax])
+  const { costPerKm, commission } = state.settings
+  useEffect(() => {
+    try {
+      localStorage.setItem(pricingPreferencesKey, JSON.stringify({ costPerKm, commission }))
+    } catch {
+      /* private storage */
+    }
+  }, [costPerKm, commission])
   const current = pendingBid ?? visibleOrders(state).find((o) => o.id === (state.modalId ?? state.focusId))
   const speechFunctions = useRef(speech),
     recognitionFunctions = useRef(recognition)
@@ -369,9 +380,10 @@ export function VoiceTestPage({
       return
     }
     if (wakeEnabled && (wakeStage === 'speaking' || wakeStage === 'processing')) return
+    const latest = state.logs[0]
     // Speak only the smart offer currently shown, once per order. New feed arrivals
     // must not interrupt it or create a backlog that plays after the dialog closes.
-    if (state.modalId) {
+    if (state.modalId && latest?.details?.intent !== 'suggest') {
       if (state.modalUntil === undefined) return
       const key = `offer:${state.generation}:${state.modalId}:${current?.bidAttempt ?? 0}`
       if (spoken.current.has(key)) return
@@ -387,7 +399,6 @@ export function VoiceTestPage({
         )
       return
     }
-    const latest = state.logs[0]
     if (!latest) return
     const key = `${state.generation}:${latest.id}`
     if (spoken.current.has(key)) return
@@ -502,23 +513,25 @@ export function VoiceTestPage({
     const context = binding()
     recognition.start((command) => void submit(command, context))
   }
-  function reset() {
+  function reset(historical?: boolean) {
     recognition.stop()
     speech.stop()
     request.current?.abort()
     pendingTiming.current = null
     setBusy(false)
     setTimings([])
-    dispatch({ type: 'reset' })
+    dispatch(historical === undefined ? { type: 'reset' } : { type: 'source', historical })
   }
+  const historicalFrame = state.historyFrame === undefined ? undefined : marketReplay[state.historyFrame]
   const previewOrder =
     state.orders.find((o) => estimate(o, state.settings).tier === 'great') ??
     state.orders[1] ??
     state.orders[0]
+  const fallbackOrder = previewOrder ?? initialPhone().orders[0]
   const preview = describeSmartOrder(
-    previewOrder,
+    fallbackOrder,
     speechSettings,
-    previewOrder.pickupKm <= state.settings.nearbyKm,
+    fallbackOrder.pickupKm <= state.settings.nearbyKm,
   )
   const sortedTimings = [...timings].sort((a, b) => a - b),
     p95 = sortedTimings.length
@@ -614,32 +627,57 @@ export function VoiceTestPage({
             <h2>Сценарий теста</h2>
             <span>DEMO</span>
           </div>
+          <button
+            className="secondary"
+            disabled={Boolean(state.activeId || pendingBid)}
+            onClick={() => reset(!historicalFrame)}
+          >
+            {historicalFrame ? 'Вернуться к учебным заказам' : 'Открыть рыночную ленту'}
+          </button>
+          {historicalFrame && (
+            <p className="voice-hint">
+              Исторический снимок {historicalFrame.timestamp}, водитель в зоне {historicalFrame.driverZone}.
+              Ставки и поездки отрабатываются в демо.
+            </p>
+          )}
           <button className="voice-start primary" onClick={() => dispatch({ type: 'toggle' })}>
             {state.running ? <Pause size={16} /> : <Play size={16} />}{' '}
             {state.running ? 'Приостановить поток' : 'Запустить поток'}
           </button>
           <div className="voice-test-buttons">
-            <button className="secondary" onClick={() => dispatch({ type: 'inject', kind: 'next' })}>
-              <Plus size={15} />
-              Добавить заказ
-            </button>
-            <button
-              className="voice-great-button"
-              disabled={Boolean(state.activeId)}
-              onClick={() => dispatch({ type: 'inject', kind: 'great' })}
-            >
-              <Sparkles size={16} />
-              Очень выгодный заказ
-            </button>
-            <button
-              className="secondary"
-              disabled={Boolean(state.activeId)}
-              onClick={() => dispatch({ type: 'inject', kind: 'nearby' })}
-            >
-              <Plus size={15} />
-              Заказ рядом
-            </button>
-            <button className="voice-reset" onClick={reset}>
+            {historicalFrame ? (
+              <button
+                className="secondary"
+                disabled={Boolean(state.activeId || pendingBid) || state.historyFrame === marketReplay.length - 1}
+                onClick={() => dispatch({ type: 'next-market-frame' })}
+              >
+                Следующий снимок ленты
+              </button>
+            ) : (
+              <>
+                <button className="secondary" onClick={() => dispatch({ type: 'inject', kind: 'next' })}>
+                  <Plus size={15} />
+                  Добавить заказ
+                </button>
+                <button
+                  className="voice-great-button"
+                  disabled={Boolean(state.activeId)}
+                  onClick={() => dispatch({ type: 'inject', kind: 'great' })}
+                >
+                  <Sparkles size={16} />
+                  Очень выгодный заказ
+                </button>
+                <button
+                  className="secondary"
+                  disabled={Boolean(state.activeId)}
+                  onClick={() => dispatch({ type: 'inject', kind: 'nearby' })}
+                >
+                  <Plus size={15} />
+                  Заказ рядом
+                </button>
+              </>
+            )}
+            <button className="voice-reset" onClick={() => reset()}>
               <RotateCcw size={14} />
               Начать заново
             </button>
