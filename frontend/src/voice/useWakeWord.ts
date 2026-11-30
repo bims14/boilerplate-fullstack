@@ -70,6 +70,7 @@ export function useWakeWord({
     fastCommands,
   })
   const responseChanged = useRef<((speaking: boolean) => void) | null>(null)
+  const manual = useRef<{ begin: () => void; cancel: () => void } | null>(null)
   useLayoutEffect(() => {
     latest.current = {
       enabled,
@@ -135,6 +136,22 @@ export function useWakeWord({
       idle = setTimeout(() => {
         if (valid()) finishWindow()
       }, ms)
+    }
+    manual.current = {
+      begin: () => {
+        if (!valid() || issuing || fatal) return
+        finishWindow(false)
+        context = latest.current.getBinding()
+        latest.current.stopSpeech()
+        setPhase('command')
+        wait(WAKE_START_MS, 'waiting')
+      },
+      cancel: () => {
+        if (!valid()) return
+        issuing = false
+        finishWindow(false)
+        latest.current.stopSpeech()
+      },
     }
     function beginSpeech() {
       if (!valid() || issuing) return
@@ -333,6 +350,7 @@ export function useWakeWord({
     document.addEventListener('visibilitychange', visibility)
     return () => {
       live = false
+      manual.current = null
       responseChanged.current = null
       stop()
       document.removeEventListener('visibilitychange', visibility)
@@ -342,6 +360,8 @@ export function useWakeWord({
     responseChanged.current?.(responding)
   }, [responding])
   return {
+    begin: () => manual.current?.begin(),
+    cancel: () => manual.current?.cancel(),
     phase: enabled ? phase : 'off',
     stage,
     remaining: enabled && phase === 'command' ? remaining : 0,

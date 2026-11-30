@@ -20,10 +20,6 @@ export function AppHeader({ page }: { page: Page }) {
           </a>
         ))}
       </nav>
-      <span className="shared-environment">
-        <i />
-        Лаборатория водителя
-      </span>
     </header>
   )
 }

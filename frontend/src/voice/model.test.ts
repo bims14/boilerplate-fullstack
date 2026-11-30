@@ -276,8 +276,8 @@ describe('passenger bid simulation', () => {
     expect(bidAcceptanceChance(250, 300)).toBeCloseTo(0.55)
   })
   it.each([
-    ['Повысь цену на пять процентов', 263],
-    ['Подними на 10%', 275],
+    ['Повысь цену на пять процентов', 270],
+    ['Подними на 10%', 280],
     ['Добавь пятьдесят рублей', 300],
     ['Подними цену до 400 рублей', 400],
     ['Ставь одну тысячу двести', 1200],
@@ -297,7 +297,7 @@ describe('passenger bid simulation', () => {
     expect(s.orders[0].price).toBe(250)
     expect(s.gross).toBe(0)
     s = command(s, 'добавь 25 рублей')
-    expect(s.orders[0].bid).toBe(300)
+    expect(s.orders[0].bid).toBe(310)
     expect(s.orders[0].bidAttempt).toBe(2)
     expect(phoneReducer(s, { type: 'bid-result', id, generation: s.generation, attempt: 1, roll: 0 })).toBe(s)
     const reset = phoneReducer(s, { type: 'reset' })

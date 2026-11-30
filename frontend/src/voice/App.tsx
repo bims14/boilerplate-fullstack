@@ -17,7 +17,6 @@ import {
   phoneReducer,
   estimate,
   visibleOrders,
-  filterSummary,
   loadBidTiming,
   rankedOrders,
   type PhoneAction,
@@ -35,6 +34,7 @@ import { canAnnounce, describeSmartOrder, loadSpeechSettings, parseFastCommand }
 import { VoiceSettings } from './Settings'
 import type { CommandIntent } from '../sandbox/engine'
 import './voice.css'
+import './phone.css'
 const base = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 export function VoiceTestPage({
   settingsPage = false,
@@ -267,6 +267,8 @@ export function VoiceTestPage({
     stage: wakeStage,
     remaining: wakeRemaining,
     draft: wakeDraft,
+    begin: beginVoiceCommand,
+    cancel: cancelVoiceCommand,
   } = useWakeWord({
     enabled: wakeEnabled,
     generation: state.generation,
@@ -546,7 +548,7 @@ export function VoiceTestPage({
       />
     )
   return (
-    <main className="voice-page">
+    <main className="voice-page voice-simulation-page">
       {smartWindow && speechSettings.bargeIn && current && (
         <DuplexVoice
           key={`${state.generation}:${current.id}:${current.bidAttempt ?? 0}:${speechSettings.sttModel}:${speechSettings.provider}:${speechSettings.model}`}
@@ -570,32 +572,48 @@ export function VoiceTestPage({
           onDiagnostic={(text, details) => dispatch({ type: 'diagnostic', text, details })}
         />
       )}
-      <div className="voice-page-title">
-        <div>
-          <div className="eyebrow">СМАРТ-УВЕДОМЛЕНИЯ</div>
-          <h1>Смарт-уведомления</h1>
-          <p>Выгодные и близкие заказы: объявление голосом и ответ без нажатия кнопки.</p>
-        </div>
-        <nav className="voice-section-nav" aria-label="Разделы смарт-уведомлений">
-          <a href="#voice-settings" className="secondary">
-            <Settings2 size={16} />
-            Все настройки
-          </a>
-          <a href="#voice-logs" className="secondary">
-            <ScrollText size={16} />
-            Журнал и диагностика
-          </a>
-        </nav>
-      </div>
       <div className="voice-workspace">
         <aside className="voice-controls panel">
+          <nav className="voice-section-nav" aria-label="Разделы смарт-уведомлений">
+            <a href="#voice-settings" className="secondary">
+              <Settings2 size={16} />
+              Все настройки
+            </a>
+            <a href="#voice-logs" className="secondary">
+              <ScrollText size={16} />
+              Журнал и диагностика
+            </a>
+          </nav>
+          <section className="voice-driver-rules" aria-labelledby="voice-driver-rules-title">
+            <h2 id="voice-driver-rules-title">Правила водителя</h2>
+            <dl>
+              <div>
+                <dt>Подача</dt>
+                <dd>
+                  {state.settings.maxPickup
+                    ? `До ${state.settings.maxPickup.toLocaleString('ru-RU')} км`
+                    : 'Без ограничения'}
+                </dd>
+              </div>
+              <div>
+                <dt>Минимальная цена</dt>
+                <dd>
+                  {state.settings.minPrice
+                    ? `${state.settings.minPrice.toLocaleString('ru-RU')} ₽`
+                    : 'Без ограничения'}
+                </dd>
+              </div>
+            </dl>
+            <p>Задайте голосом:</p>
+            <ul>
+              <li>«Дима, подача до двух километров»</li>
+              <li>«Дима, минимальная цена 250 рублей»</li>
+            </ul>
+          </section>
           <div className="voice-panel-heading">
             <h2>Сценарий теста</h2>
             <span>DEMO</span>
           </div>
-          <p className="voice-hint">
-            Все адреса, цены и события этой страницы — тестовый сценарий, отдельный от CSV-эксперимента.
-          </p>
           <button className="voice-start primary" onClick={() => dispatch({ type: 'toggle' })}>
             {state.running ? <Pause size={16} /> : <Play size={16} />}{' '}
             {state.running ? 'Приостановить поток' : 'Запустить поток'}
@@ -631,18 +649,11 @@ export function VoiceTestPage({
             {Math.floor(state.time / 60)} мин {state.time % 60} с{' '}
             <span>{state.running ? 'Поток идёт' : 'На паузе'}</span>
           </div>
-          <p className="voice-hint">
-            {filterSummary(state.settings)}. Найдено: {visibleOrders(state).length}.
-          </p>
           <a href="#voice-settings" className="secondary">
             Настроить заказы и симуляцию
           </a>
         </aside>
         <section className="voice-phone-stage" aria-label="Эмулятор телефона">
-          <div className="voice-device-label">
-            <span />
-            Устройство водителя <small>09:41 · Demo</small>
-          </div>
           <Phone
             state={state}
             dispatch={dispatch}
@@ -650,7 +661,20 @@ export function VoiceTestPage({
               enabled:
                 speechSettings.enabled && speechSettings.voiceControl && speechSettings.wakeWordEnabled,
               draft: wakeDraft,
-              listening: recognition.status === 'listening',
+              listening: wakeEnabled
+                ? wakePhase === 'command' && ['waiting', 'speaking', 'followup'].includes(wakeStage)
+                : recognition.status === 'listening',
+              processing: busy || (wakePhase === 'command' && wakeStage === 'processing'),
+              speaking: speech.speaking,
+              onSpeak: () => {
+                if (wakeEnabled) beginVoiceCommand()
+                else startListening()
+              },
+              onCancel: () => {
+                if (wakeEnabled) cancelVoiceCommand()
+                else recognition.stop()
+              },
+              onStopSpeaking: speech.stop,
               supported: feedRecognition.supported,
               error: wakePhase === 'error' ? recognition.error : '',
               label: !feedRecognition.supported
@@ -685,25 +709,12 @@ export function VoiceTestPage({
               },
             }}
           />
-          <p className="voice-phone-caption">
-            Нажмите на заказ, чтобы открыть предложение.
-            <br />
-            {speechSettings.listeningMode === 'smart'
-              ? speechSettings.bargeIn
-                ? 'Автомикрофон — до 44 секунд на предложение.'
-                : 'Автомикрофон — максимум 15 секунд, включая паузу.'
-              : 'На паузе время ответа не истекает.'}
-          </p>
         </section>
         <aside className="voice-assistant panel">
           <div className="voice-panel-heading">
             <h2>Тест управления</h2>
             <Mic size={18} />
           </div>
-          <p className="voice-hint">
-            {speechSettings.enabled ? 'Помощник включён' : 'Включите «Дима» на телефоне или в настройках.'} ·{' '}
-            {speechSettings.listeningMode === 'smart' ? 'Ответ на смарт-уведомления' : 'Ручной микрофон'}
-          </p>
           <button
             className={`voice-microphone ${recognition.status !== 'idle' || (smartWindow && speechSettings.bargeIn) ? 'listening' : ''}`}
             disabled={
@@ -751,17 +762,6 @@ export function VoiceTestPage({
                             : 'Нажмите и говорите'}
             </strong>
           </button>
-          <p className="voice-hint">
-            {recognition.supported || (speechSettings.listeningMode === 'smart' && speechSettings.bargeIn)
-              ? wakeEnabled
-                ? 'Скажите «Дима, возьми первый заказ» или начните команду в течение 5 секунд после имени. Фраза завершается по паузе в речи; после ответа можно продолжить без имени в течение 8 секунд.'
-                : speechSettings.listeningMode === 'smart'
-                  ? speechSettings.bargeIn
-                    ? 'Перебейте объявление: «Дима, бери», «Дима, пропусти», «Дима, повысь на 50 рублей». «Стоп» и «повтори» управляют озвучкой. Микрофон работает для открытого предложения до 44 секунд.'
-                    : 'Сначала объявление, затем ответ: «бери заказ», «принимай», «пропусти». Окно — до 15 секунд.'
-                  : 'Русский язык · микрофон включается только по кнопке'
-              : 'В этом браузере нет SpeechRecognition. Используйте текстовый ввод или совместимый браузер.'}
-          </p>
           {wakeDraft && (
             <p className="voice-transcript" role="status">
               Собираю команду: {wakeDraft}

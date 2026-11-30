@@ -30,3 +30,17 @@ it('treats the explicit ASR alias as the start of a correction', () => {
   expect(text).toBe('повыси на 50 рублей к второму заказу')
   expect(completeSpokenCommand(text)).toMatchObject({ kind: 'bid', orderIndex: 2 })
 })
+
+it.each([
+  ['Дима, подача до двух километров', { pickup_m: 2000 }],
+  ['подача до 2км', { pickup_m: 2000 }],
+  ['минимальная цена двести пятьдесят рублей', { price: 250 }],
+  ['мин. цена 250рублей', { price: 250 }],
+  ['подача до 2км и минимальная цена 250 рублей', { price: 250, pickup_m: 2000 }],
+  ['подача не дальше пятисот метров', { pickup_m: 500 }],
+])('recognizes a driver rule dictated as: %s', (text, rule) => {
+  expect(parseFastCommand(text)).toMatchObject({ kind: 'filter', ...rule })
+})
+it('recognizes resetting driver rules', () => {
+  expect(parseFastCommand('Дима, сбрось правила')).toMatchObject({ kind: 'reset' })
+})

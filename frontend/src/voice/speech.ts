@@ -230,6 +230,7 @@ export function parseFastCommand(text: string): PhoneCommandIntent {
     .replace(/\s+/g, ' ')
     .replace(/^дима(?:[\s,.:!?]+|$)/, '')
     .replace(/^повыси(?=\s|$)/, 'повысь')
+    .replace(/(\d)(км|километр[а-я]*|метр[а-я]*|м|руб[а-я]*|₽)(?=\s|$)/g, '$1 $2')
   text = normalized
   const ordinalPattern = Object.keys(ordinals).join('|')
   const findTarget = (value: string) =>
@@ -299,6 +300,8 @@ export function parseFastCommand(text: string): PhoneCommandIntent {
     'сбрось фильтры': 'reset',
     'сбрось условия': 'reset',
     'сбросить условия': 'reset',
+    'сбрось правила': 'reset',
+    'сбросить правила': 'reset',
   }
   if (exact[t]) return { ...result, kind: exact[t] }
   if (t.includes('сколько') && t.includes('заработ')) return { ...result, kind: 'earnings' }
@@ -351,7 +354,7 @@ export function parseFastCommand(text: string): PhoneCommandIntent {
     )
   )
     settings.maxPickup = 0
-  const min = t.match(/(от|минимум|минимальная цена) ([0-9]+)/)
+  const min = t.match(/(от|минимум|мин цена|минимальная цена) ([0-9]+)/)
   if (min && Number(min[2]) === 0) settings.minPrice = 0
   if (min) {
     result.kind = 'filter'

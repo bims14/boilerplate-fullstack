@@ -1,4 +1,11 @@
 import type { CommandIntent } from '../sandbox/engine'
+// Round increases up so a percentage uplift never falls back to the base fare.
+export function roundFare(price: number) {
+  return Math.ceil(price / 10 - 1e-9) * 10
+}
+export function quickBidPrices(price: number) {
+  return [5, 10, 20].map((percent) => roundFare(price * (1 + percent / 100)))
+}
 export function sampleBidDelay(minSeconds: number, maxSeconds: number, roll: number) {
   return Math.round((minSeconds + (maxSeconds - minSeconds) * Math.min(1, Math.max(0, roll))) * 1000)
 }
@@ -13,6 +20,7 @@ export interface PhoneOrder {
   tripMin: number
   comment: string
   customer: string
+  avatar?: string
   born: number
   expires: number
   status: 'feed' | 'accepted' | 'skipped' | 'bid' | 'done' | 'expired'
@@ -148,6 +156,7 @@ const templates: Omit<PhoneOrder, 'id' | 'born' | 'expires' | 'status'>[] = [
     tripKm: 6,
     tripMin: 28,
     customer: 'Юлия',
+    avatar: '/voice/nana.png',
     comment: 'От двери до двери. Пакет. Отправитель у входа.',
   },
   {
@@ -159,6 +168,7 @@ const templates: Omit<PhoneOrder, 'id' | 'born' | 'expires' | 'status'>[] = [
     tripKm: 3.2,
     tripMin: 13,
     customer: 'Михаил',
+    avatar: '/voice/mariana.png',
     comment: 'Небольшая посылка. Встречу у подъезда.',
   },
   {
@@ -170,6 +180,7 @@ const templates: Omit<PhoneOrder, 'id' | 'born' | 'expires' | 'status'>[] = [
     tripKm: 2.4,
     tripMin: 12,
     customer: 'Анна',
+    avatar: '/voice/sofia.png',
     comment: 'Документы в конверте. Передать получателю.',
   },
   {
@@ -369,7 +380,7 @@ function act(
   )
     return 'Предложите цену не ниже исходной, до 10 000 000 ₽.'
   o.originalPrice ??= o.price
-  o.bid = Math.round(price)
+  o.bid = roundFare(price)
   o.bidAttempt = (o.bidAttempt ?? 0) + 1
   o.bidChance = bidAcceptanceChance(o.originalPrice, o.bid)
   o.bidResult = 'pending'
@@ -579,7 +590,7 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
       response =
         o?.status === 'feed' && o.expires > s.time
           ? c.kind === 'suggest'
-            ? `Предлагаю ${Math.round(o.price * 1.05)} ₽ (+5%). Шанс согласия около ${Math.round(bidAcceptanceChance(o.price, Math.round(o.price * 1.05)) * 100)}%. Скажите «повысь на пять процентов».`
+            ? `Предлагаю ${roundFare(o.price * 1.05)} ₽ (+5%). Шанс согласия около ${Math.round(bidAcceptanceChance(o.price, roundFare(o.price * 1.05)) * 100)}%. Скажите «повысь на пять процентов».`
             : `Заказ #${o.id}: ${o.price} ₽, подача ${o.pickupMin} мин, ожидаемый доход ${estimate(o, s.settings).rate} ₽/ч.`
           : 'Этот заказ уже недоступен. Выберите заказ в ленте.'
     log(s, 'assistant', response, a.orderId)

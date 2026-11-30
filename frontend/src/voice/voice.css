@@ -5,6 +5,45 @@
   padding: 30px;
   color: #2b3428;
 }
+#root:has(.voice-simulation-page) {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+.voice-simulation-page {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  margin: 0 auto;
+  overflow: auto;
+}
+.voice-simulation-page .voice-workspace {
+  height: 100%;
+  min-height: 0;
+  align-items: stretch;
+}
+.voice-simulation-page .voice-controls,
+.voice-simulation-page .voice-assistant {
+  max-height: 100%;
+  overflow-y: auto;
+}
+.voice-controls > .voice-section-nav {
+  flex-direction: column;
+  margin: 0 0 22px;
+}
+.voice-controls > .voice-section-nav a {
+  justify-content: flex-start;
+}
+.voice-simulation-page .voice-phone-stage {
+  min-height: 0;
+}
+.voice-simulation-page .phone-device {
+  height: 100%;
+  max-height: 734px;
+  width: auto;
+  aspect-ratio: 350 / 734;
+  flex-shrink: 0;
+}
 .voice-page-title {
   display: flex;
   justify-content: space-between;
@@ -29,7 +68,7 @@
 }
 .voice-workspace {
   display: grid;
-  grid-template-columns: 260px minmax(360px, 1fr) 330px;
+  grid-template-columns: 290px minmax(0, 1fr) 360px;
   gap: 26px;
   align-items: start;
 }
@@ -169,35 +208,6 @@
   min-width: 0;
   padding: 0 8px;
 }
-.voice-device-label {
-  font-size: 11px;
-  letter-spacing: 0.2px;
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  color: #a2ad97;
-  margin-bottom: 18px;
-  width: 100%;
-  max-width: 354px;
-}
-.voice-device-label > span {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #a0c675;
-}
-.voice-device-label small {
-  margin-left: auto;
-  font-size: 10px;
-  color: #b0b9a6;
-}
-.voice-phone-caption {
-  font-size: 11px;
-  line-height: 1.9;
-  text-align: center;
-  color: #a4b095;
-  margin-top: 19px;
-}
 .phone-device {
   width: 350px;
   max-width: 100%;
@@ -241,6 +251,15 @@
   background: #fff;
   color: #44464a;
   font-family: Arial, sans-serif;
+}
+/* Application layout is independent of the simulated device chrome. */
+.phone-app {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 .phone-status-bar {
   display: flex;
@@ -463,14 +482,6 @@
 }
 .phone-bottom-nav span {
   font-size: 8px;
-}
-.phone-home-indicator {
-  width: 112px;
-  height: 4px;
-  background: #252525;
-  border-radius: 10px;
-  flex-shrink: 0;
-  margin: 4px auto 10px;
 }
 .phone-empty {
   display: flex;
@@ -1104,11 +1115,10 @@
 }
 @media (max-width: 1250px) {
   .voice-workspace {
-    grid-template-columns: 230px minmax(340px, 1fr);
-    gap: 22px;
+    grid-template-columns: 230px minmax(0, 1fr) 300px;
+    gap: 18px;
   }
   .voice-assistant {
-    grid-column: 1 / -1;
     display: block;
     max-width: none;
   }
@@ -1131,6 +1141,30 @@
   }
   .voice-latency strong {
     font-size: 21px;
+  }
+}
+@media (max-width: 960px) {
+  .voice-simulation-page .voice-workspace {
+    height: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 25px;
+  }
+  .voice-simulation-page .voice-controls,
+  .voice-simulation-page .voice-assistant {
+    max-height: none;
+    overflow-y: visible;
+  }
+  .voice-simulation-page .voice-phone-stage {
+    order: 1;
+    height: min(734px, calc(100dvh - 160px));
+    padding: 0;
+  }
+  .voice-simulation-page .voice-controls {
+    order: 2;
+  }
+  .voice-simulation-page .voice-assistant {
+    order: 3;
   }
 }
 @media (max-width: 740px) {
@@ -1173,9 +1207,6 @@
     width: 340px;
     height: 716px;
   }
-  .voice-device-label {
-    max-width: 340px;
-  }
   .voice-controls .voice-test-buttons {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -1206,9 +1237,9 @@
 }
 .phone-offer-overlay {
   position: absolute;
-  inset: 43px 4px 5px;
+  inset: 0;
   z-index: 5;
-  border-radius: 0 0 36px 36px;
+  border-radius: inherit;
   background: #252525f0;
   padding: 10px 7px 14px;
   display: flex;
@@ -1443,4 +1474,84 @@
   .voice-journal-toolbar input {
     width: 100%;
   }
+}
+
+@media (max-width: 740px) {
+  #root:has(.voice-simulation-page) > .shared-header,
+  .voice-simulation-page .voice-controls,
+  .voice-simulation-page .voice-assistant,
+  .voice-simulation-page .phone-status-bar,
+  .voice-simulation-page .phone-device::before,
+  .voice-simulation-page .phone-device::after {
+    display: none;
+  }
+  .voice-simulation-page {
+    padding: 0;
+    overflow: hidden;
+  }
+  .voice-simulation-page .voice-workspace,
+  .voice-simulation-page .voice-phone-stage {
+    height: 100%;
+    gap: 0;
+  }
+  .voice-simulation-page .phone-device {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    aspect-ratio: auto;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    box-shadow: none;
+  }
+  .voice-simulation-page .phone-screen {
+    width: 100%;
+    border-radius: 0;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+.voice-driver-rules {
+  padding-bottom: 20px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid #e5ecd9;
+}
+.voice-driver-rules h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.voice-driver-rules dl {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0;
+}
+.voice-driver-rules dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.voice-driver-rules dt {
+  font-size: 12px;
+  color: #78866d;
+}
+.voice-driver-rules dd {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 550;
+}
+.voice-driver-rules p,
+.voice-driver-rules ul {
+  font-size: 11px;
+  line-height: 1.6;
+  color: #78866d;
+}
+.voice-driver-rules ul {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
 }
