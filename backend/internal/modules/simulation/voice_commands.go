@@ -130,7 +130,7 @@ func parseVoiceDecision(text, narration string, price int) VoiceDecision {
 	// Only a live offer capability permits context-aware commands without the
 	// wake word. The idle feed still requires explicit activation in its FSM.
 	switch t {
-	case "бери", "бери заказ", "возьми заказ", "прими", "прими заказ", "принимай", "принять":
+	case "бери", "возьми", "бери заказ", "возьми заказ", "прими", "прими заказ", "принимай", "принять":
 		return VoiceDecision{Action: "ACCEPT"}
 	case "пропусти", "пропусти заказ", "пропускай", "пропустить":
 		return VoiceDecision{Action: "SKIP"}

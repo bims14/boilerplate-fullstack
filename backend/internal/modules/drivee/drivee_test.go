@@ -27,6 +27,16 @@ func sample(t *testing.T) Dataset {
 	return d
 }
 
+func TestAcceptCommandSynonyms(t *testing.T) {
+	for _, text := range []string{"бери", "возьми", "бери заказ", "возьми заказ", "Возьми!"} {
+		t.Run(text, func(t *testing.T) {
+			if got := parseCommand(text); got.Kind != "accept" {
+				t.Fatalf("expected accept, got %+v", got)
+			}
+		})
+	}
+}
+
 func TestShiftFlow(t *testing.T) {
 	d := sample(t)
 	start := time.Date(2026, 2, 1, 5, 0, 0, 0, time.UTC)

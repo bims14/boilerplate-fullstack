@@ -71,7 +71,7 @@ func normalized(text string) string {
 func parseCommand(text string) intent {
 	t := normalized(text)
 	switch t {
-	case "бери", "беру", "прими", "принимай", "принять":
+	case "бери", "возьми", "бери заказ", "возьми заказ", "беру", "прими", "принимай", "принять":
 		return intent{Kind: "accept"}
 	case "пропусти", "пропустить", "пропускай":
 		return intent{Kind: "skip"}

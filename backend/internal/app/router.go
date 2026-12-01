@@ -93,6 +93,15 @@ func (a *App) Router() http.Handler {
 	r.Route("/api/v1", func(api chi.Router) {
 		api.Use(mw.BodyLimit(cfg.Limits.BodyLimit, cfg.FilesMaxSize+(1<<20)))
 		api.Use(a.limit("ip", cfg.Limits.GlobalIPPerMin, mw.ByIP))
+		// WebSocket sessions must live outside the regular request timeout.
+		yandex := simulation.NewYandexRealtime()
+		api.Get("/simulation/yandex", yandex.Status)
+		api.Get("/simulation/yandex/realtime", yandex.ServeHTTP)
+		if cfg.Env == "local" {
+			api.Post("/simulation/yandex/ticket", yandex.Ticket)
+		} else {
+			api.With(authn, perUser).Post("/simulation/yandex/ticket", yandex.Ticket)
+		}
 
 		// Regular request/response endpoints: load shedding + timeout.
 		api.Group(func(r chi.Router) {
