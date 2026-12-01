@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { VoiceTestPage } from './App'
+import { speechDefaults } from './speech'
 import type { DuplexVoiceProps } from './DuplexVoice'
 const duplex = vi.hoisted(() => ({ props: undefined as DuplexVoiceProps | undefined }))
 vi.mock('./DuplexVoice', () => ({
@@ -47,6 +48,10 @@ vi.mock('./useSpeech', () => ({
     latency: null,
   }),
 }))
+// These regression scenarios exercise the explicitly selected legacy engine.
+beforeEach(() => {
+  localStorage.setItem('drivee.speech.v1', JSON.stringify({ ...speechDefaults, engine: 'routerai' }))
+})
 afterEach(() => {
   duplex.props = undefined
   localStorage.clear()
@@ -58,8 +63,36 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.useRealTimers()
 })
+it('selects Yandex without opening the microphone and preserves RouterAI settings', () => {
+  localStorage.setItem(
+    'drivee.speech.v1',
+    JSON.stringify({
+      ...speechDefaults,
+      engine: 'routerai',
+      enabled: true,
+      model: 'x-ai/grok-voice-tts-1.0',
+    }),
+  )
+  const { rerender } = render(<VoiceTestPage settingsPage />)
+  fireEvent.change(screen.getByRole('combobox', { name: 'Голосовой движок' }), {
+    target: { value: 'yandex' },
+  })
+  expect(screen.queryByRole('combobox', { name: 'Распознавание речи · RouterAI' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('combobox', { name: 'Модель Text to Speech' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Прослушать пример' })).toBeDisabled()
+  rerender(<VoiceTestPage />)
+  expect(screen.getByRole('button', { name: 'Подключить Диму · Яндекс' })).toBeEnabled()
+  expect(voice.speak).not.toHaveBeenCalled()
+  expect(JSON.parse(localStorage.getItem('drivee.speech.v1')!)).toMatchObject({
+    engine: 'yandex',
+    model: 'x-ai/grok-voice-tts-1.0',
+  })
+})
 it('keeps filters and orders when navigating between testing and unified settings', () => {
-  localStorage.setItem('drivee.speech.v1', JSON.stringify({ enabled: true, provider: 'browser' }))
+  localStorage.setItem(
+    'drivee.speech.v1',
+    JSON.stringify({ ...speechDefaults, engine: 'routerai', enabled: true, provider: 'browser' }),
+  )
   const { rerender } = render(<VoiceTestPage />)
   expect(screen.queryByLabelText('Минимальная цена заказа, ₽')).not.toBeInTheDocument()
   const input = screen.getByRole('textbox', { name: 'Команда для телефона' })
@@ -84,7 +117,14 @@ it('listens to nearby smart offers only in automatic mode, not manually opened c
   vi.useFakeTimers()
   localStorage.setItem(
     'drivee.speech.v1',
-    JSON.stringify({ enabled: true, provider: 'browser', listeningMode: 'smart', bargeIn: false }),
+    JSON.stringify({
+      ...speechDefaults,
+      engine: 'routerai',
+      enabled: true,
+      provider: 'browser',
+      listeningMode: 'smart',
+      bargeIn: false,
+    }),
   )
   const { unmount } = render(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(500))
@@ -106,7 +146,10 @@ it('listens to nearby smart offers only in automatic mode, not manually opened c
 })
 
 it('keeps a single dialog and announcement when several smart orders arrive together', () => {
-  localStorage.setItem('drivee.speech.v1', JSON.stringify({ enabled: true, provider: 'browser' }))
+  localStorage.setItem(
+    'drivee.speech.v1',
+    JSON.stringify({ ...speechDefaults, engine: 'routerai', enabled: true, provider: 'browser' }),
+  )
   render(<VoiceTestPage />)
   const add = screen.getByRole('button', { name: 'Очень выгодный заказ' })
   fireEvent.click(add)
@@ -133,7 +176,14 @@ it('announces a smart notification before listening, with no duplicate announcem
   vi.useFakeTimers()
   localStorage.setItem(
     'drivee.speech.v1',
-    JSON.stringify({ enabled: true, provider: 'browser', listeningMode: 'smart', bargeIn: false }),
+    JSON.stringify({
+      ...speechDefaults,
+      engine: 'routerai',
+      enabled: true,
+      provider: 'browser',
+      listeningMode: 'smart',
+      bargeIn: false,
+    }),
   )
   let done!: () => void
   voice.speak.mockImplementationOnce((_text, _settings, onFinished) => {
@@ -157,7 +207,10 @@ it('announces a smart notification before listening, with no duplicate announcem
 })
 
 it('saves speech speed and uses it for the preview', () => {
-  localStorage.setItem('drivee.speech.v1', JSON.stringify({ rate: 1.25, provider: 'browser' }))
+  localStorage.setItem(
+    'drivee.speech.v1',
+    JSON.stringify({ ...speechDefaults, engine: 'routerai', rate: 1.25, provider: 'browser' }),
+  )
   render(<VoiceTestPage settingsPage />)
   const speed = screen.getByRole('combobox', { name: 'Скорость озвучки' })
   expect(speed).toHaveValue('1.25')
@@ -171,7 +224,14 @@ it('persists interruption settings and applies a bound duplex API decision', () 
   vi.useFakeTimers()
   localStorage.setItem(
     'drivee.speech.v1',
-    JSON.stringify({ enabled: true, provider: 'browser', listeningMode: 'smart', bargeIn: true }),
+    JSON.stringify({
+      ...speechDefaults,
+      engine: 'routerai',
+      enabled: true,
+      provider: 'browser',
+      listeningMode: 'smart',
+      bargeIn: true,
+    }),
   )
   const { unmount, rerender } = render(<VoiceTestPage settingsPage />)
   const short = screen.getByRole('switch', { name: 'Короткое объявление' })
@@ -199,7 +259,14 @@ it('simulates a passenger accepting a voice bid while the order stream is paused
   const random = vi.spyOn(Math, 'random').mockReturnValue(0.1)
   localStorage.setItem(
     'drivee.speech.v1',
-    JSON.stringify({ enabled: true, provider: 'browser', listeningMode: 'smart', bargeIn: true }),
+    JSON.stringify({
+      ...speechDefaults,
+      engine: 'routerai',
+      enabled: true,
+      provider: 'browser',
+      listeningMode: 'smart',
+      bargeIn: true,
+    }),
   )
   const { unmount } = render(<VoiceTestPage />)
   fireEvent.click(screen.getByRole('button', { name: 'Заказ рядом' }))
@@ -286,7 +353,14 @@ it('activates feed commands with the code word and selects or bids on the first 
   vi.useFakeTimers()
   localStorage.setItem(
     'drivee.speech.v1',
-    JSON.stringify({ enabled: true, provider: 'browser', wakeWordEnabled: true, echoCancellation: false }),
+    JSON.stringify({
+      ...speechDefaults,
+      engine: 'routerai',
+      enabled: true,
+      provider: 'browser',
+      wakeWordEnabled: true,
+      echoCancellation: false,
+    }),
   )
   const { unmount } = render(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(1))
@@ -303,7 +377,14 @@ it('starts a follow-up window after selecting an order without waiting ten secon
   vi.useFakeTimers()
   localStorage.setItem(
     'drivee.speech.v1',
-    JSON.stringify({ enabled: true, provider: 'browser', wakeWordEnabled: true, echoCancellation: false }),
+    JSON.stringify({
+      ...speechDefaults,
+      engine: 'routerai',
+      enabled: true,
+      provider: 'browser',
+      wakeWordEnabled: true,
+      echoCancellation: false,
+    }),
   )
   const { unmount } = render(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(1))
@@ -347,7 +428,14 @@ it('wakes on Dima and accepts a transcript with the increase verb missing', () =
   vi.useFakeTimers()
   localStorage.setItem(
     'drivee.speech.v1',
-    JSON.stringify({ enabled: true, provider: 'browser', wakeWordEnabled: true, echoCancellation: false }),
+    JSON.stringify({
+      ...speechDefaults,
+      engine: 'routerai',
+      enabled: true,
+      provider: 'browser',
+      wakeWordEnabled: true,
+      echoCancellation: false,
+    }),
   )
   const { unmount, rerender } = render(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(1))
@@ -409,7 +497,14 @@ it('assembles a fragmented voice increase without reporting incomplete words as 
   vi.useFakeTimers()
   localStorage.setItem(
     'drivee.speech.v1',
-    JSON.stringify({ enabled: true, provider: 'browser', wakeWordEnabled: true, echoCancellation: false }),
+    JSON.stringify({
+      ...speechDefaults,
+      engine: 'routerai',
+      enabled: true,
+      provider: 'browser',
+      wakeWordEnabled: true,
+      echoCancellation: false,
+    }),
   )
   const { unmount, rerender } = render(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(1))
@@ -432,7 +527,14 @@ it.each(['Дима Повысь первый заказ на 50 руб', 'Дим
     vi.useFakeTimers()
     localStorage.setItem(
       'drivee.speech.v1',
-      JSON.stringify({ enabled: true, provider: 'browser', wakeWordEnabled: true, echoCancellation: false }),
+      JSON.stringify({
+        ...speechDefaults,
+        engine: 'routerai',
+        enabled: true,
+        provider: 'browser',
+        wakeWordEnabled: true,
+        echoCancellation: false,
+      }),
     )
     const { unmount } = render(<VoiceTestPage />)
     act(() => vi.advanceTimersByTime(1))
@@ -466,7 +568,13 @@ it('speaks the feed command result immediately while the follow-up window remain
   vi.useFakeTimers()
   localStorage.setItem(
     'drivee.speech.v1',
-    JSON.stringify({ enabled: true, provider: 'browser', wakeWordEnabled: true }),
+    JSON.stringify({
+      ...speechDefaults,
+      engine: 'routerai',
+      enabled: true,
+      provider: 'browser',
+      wakeWordEnabled: true,
+    }),
   )
   render(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(1))

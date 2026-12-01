@@ -2,6 +2,18 @@ import { expect, it } from 'vitest'
 import { parseFastCommand } from './speech'
 import { appendCommandFragment, completeSpokenCommand } from './commandFragments'
 
+it.each(['бери', 'возьми'])('accepts an order with either synonym: %s', (verb) => {
+  for (const text of [verb, `${verb} заказ`, `Дима, ${verb}!`]) {
+    expect(completeSpokenCommand(text)).toMatchObject({ kind: 'accept' })
+  }
+  expect(completeSpokenCommand(`${verb} второй заказ`)).toMatchObject({
+    kind: 'accept',
+    orderIndex: 2,
+  })
+  expect(completeSpokenCommand(`не ${verb} заказ`)).toBeNull()
+  expect(completeSpokenCommand(`${verb} или пропусти`)).toBeNull()
+})
+
 it.each([
   ['Дима, повыси на 50 рублей на первый заказ.', 1],
   ['Дима, повысь на пятьдесят рублей на первый заказ', 1],
