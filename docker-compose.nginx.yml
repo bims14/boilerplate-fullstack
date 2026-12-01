@@ -1,0 +1,47 @@
+name: drivee-nginx
+
+services:
+  api:
+    image: drivee-nginx-api:latest
+    build:
+      context: ./backend
+      target: sandbox
+    command: ["sandbox"]
+    restart: unless-stopped
+    environment:
+      HTTP_ADDR: ":8080"
+      SIMULATION_DATA_DIR: /data/drivee
+      DRIVEE_SPEECH_URL: ${DRIVEE_SPEECH_URL:-}
+      DRIVEE_SPEECH_KEY: ${DRIVEE_SPEECH_KEY:-}
+      DRIVEE_TTS_MODEL: ${DRIVEE_TTS_MODEL:-}
+      DRIVEE_TTS_VOICE: ${DRIVEE_TTS_VOICE:-}
+      YANDEX_CLOUD_API_KEY: ${YANDEX_CLOUD_API_KEY:-}
+      YANDEX_CLOUD_FOLDER_ID: ${YANDEX_CLOUD_FOLDER_ID:-}
+      YANDEX_REALTIME_MODEL: ${YANDEX_REALTIME_MODEL:-speech-realtime-max-tts-live/latest}
+      YANDEX_PROMPT_ID: ${YANDEX_PROMPT_ID:-}
+    volumes:
+      - type: bind
+        source: ${SIMULATION_DATA_HOST_DIR:?set SIMULATION_DATA_HOST_DIR in .env.nginx}
+        target: /data/drivee
+        read_only: true
+        bind:
+          create_host_path: false
+
+  frontend:
+    image: drivee-nginx-frontend:latest
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ""
+        VITE_2GIS_API_KEY: ${VITE_2GIS_API_KEY:-}
+    ports:
+      - "127.0.0.1:15173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

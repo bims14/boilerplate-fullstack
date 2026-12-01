@@ -1,0 +1,749 @@
+/* Figma application tokens; device chrome remains in voice.css. */
+.phone-screen {
+  --phone-ink: #404350;
+  --phone-muted: #9094a0;
+  --phone-line: #e5e4e5;
+  --phone-action: #9dec37;
+  --phone-subtle: #f9f7fa;
+  color: var(--phone-ink);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+.phone-design-icon {
+  display: block;
+  flex-shrink: 0;
+  max-width: none;
+}
+.phone-screen .phone-status-bar {
+  height: 41px;
+  padding: 0 26px 0 41px;
+  font-size: 17px;
+  color: #111014;
+}
+.phone-system-icons {
+  gap: 9px !important;
+}
+.phone-signal {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+}
+.phone-wifi {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.phone-battery {
+  position: relative;
+  width: 28px;
+  height: 14px;
+}
+.phone-battery > img {
+  position: absolute;
+}
+.phone-battery > img:nth-child(1) {
+  left: 1px;
+  top: 2px;
+}
+.phone-battery > img:nth-child(2) {
+  left: 3px;
+  top: 4px;
+}
+.phone-battery > img:nth-child(3) {
+  right: 1px;
+  top: 5px;
+}
+.phone-app {
+  background: white;
+}
+.phone-app-bar {
+  height: 60px;
+  padding: 5px 16px 10px;
+  gap: 12px;
+  border-bottom: 1px solid var(--phone-line);
+}
+.phone-round-button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0.75px solid var(--phone-line);
+  border-radius: 50%;
+  background: white;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.phone-round-button.enabled {
+  background: var(--phone-action);
+  border-color: var(--phone-action);
+}
+.phone-availability {
+  height: 32px;
+  width: 198px;
+  min-width: 0;
+  padding: 2px 4px;
+  border-color: var(--phone-action);
+}
+.phone-availability i {
+  min-width: 94px;
+  height: 26px;
+  padding: 3px 8px;
+  background: var(--phone-action);
+  color: var(--phone-ink);
+  font-size: 14px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.phone-content {
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.phone-feed-card,
+.phone-feed-card.good,
+.phone-feed-card.great {
+  margin: 0;
+  background: white;
+  border: 0;
+  border-bottom: 1px solid var(--phone-line);
+}
+.phone-feed-card.focused {
+  box-shadow: none;
+}
+.phone-feed-open {
+  position: relative;
+  min-height: 166px;
+  padding: 16px 29px 12px 0;
+}
+.phone-order-number {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.phone-order-info {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: 0;
+  align-items: start;
+}
+.phone-customer {
+  width: 80px;
+  padding: 0 5px;
+  gap: 4px;
+  grid-row: 1 / 3;
+}
+.phone-avatar {
+  border-radius: 50%;
+  object-fit: cover;
+}
+.phone-customer > span {
+  width: 48px;
+  height: 48px;
+  box-shadow: none;
+  background: #eceef0;
+  color: var(--phone-ink);
+  font-size: 20px;
+}
+.phone-customer small {
+  color: var(--phone-ink);
+  font-size: 14px;
+  line-height: 18px;
+  white-space: normal;
+  text-align: center;
+}
+.phone-customer small:nth-last-child(2) {
+  font-size: 10px;
+  line-height: 13px;
+  align-items: center;
+  gap: 2px;
+}
+.phone-customer small:last-child {
+  color: var(--phone-muted);
+}
+.phone-addresses {
+  padding: 0 5px 0 0;
+  color: var(--phone-ink);
+  font-size: 17px;
+  line-height: 23px;
+}
+.phone-addresses > strong {
+  font-size: 18px;
+  line-height: 23px;
+  font-weight: 700;
+  color: inherit;
+}
+.phone-addresses > p {
+  font-size: 17px;
+  line-height: 23px;
+  margin-top: 4px;
+}
+.phone-price {
+  margin-top: 4px;
+  font-size: 16px;
+  line-height: 24px;
+  gap: 4px;
+}
+.phone-price strong {
+  margin: 0;
+  color: #09a216;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.phone-price > .phone-distance {
+  background: none;
+  padding: 0;
+  color: var(--phone-muted);
+  font-size: 15px;
+}
+.phone-price > .phone-transfer {
+  position: relative;
+  display: inline-flex;
+  width: 71px;
+  height: 24px;
+  padding: 0;
+  background: none;
+  color: white;
+  font-size: 13px;
+  align-items: center;
+}
+.phone-transfer > img {
+  position: absolute;
+  inset: 0;
+}
+.phone-transfer > span {
+  position: relative;
+  padding-left: 3px;
+}
+.phone-comment {
+  grid-column: 2;
+  margin: 8px 0 0 -9px !important;
+  font-size: 17px !important;
+  line-height: 23px;
+  color: var(--phone-ink);
+}
+.phone-more {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 29px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f5f5f5;
+}
+.phone-feed-meta {
+  margin: 8px 10px 0 80px;
+  font-size: 12px;
+}
+.phone-feed-tools {
+  flex-shrink: 0;
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  padding: 14px 13px 5px;
+}
+.phone-route-filter {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 8px 20px;
+  border-radius: 24px;
+  font-size: 20px;
+  box-shadow: 0 2px 8px #0000001f;
+  background: white;
+}
+.phone-order-counter {
+  position: absolute;
+  right: 7px;
+  bottom: 65px;
+  width: 54px;
+  height: 55px;
+  padding: 0;
+}
+.phone-order-counter > img {
+  position: absolute;
+  left: 0;
+  top: 6px;
+}
+.phone-order-counter > img:nth-child(2) {
+  left: 11px;
+  top: 17px;
+}
+.phone-order-counter > span {
+  position: absolute;
+  top: -2px;
+  right: -1px;
+  min-width: 41px;
+  height: 30px;
+  padding: 2px 4px;
+  border: 2px solid white;
+  border-radius: 15px;
+  background: var(--phone-ink);
+  color: white;
+  font-size: 15px;
+  font-weight: 700;
+}
+.phone-app-footer {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 14px;
+  padding: 8px 16px 20px;
+  background: white;
+}
+.phone-bottom-nav {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  height: 62px;
+  border: 1px solid var(--phone-line);
+  border-radius: 31px;
+}
+.phone-bottom-nav button {
+  flex: 1;
+  min-width: 0;
+  height: 52px;
+  padding: 0 3px;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 27px;
+  color: #191b1d;
+}
+.phone-bottom-nav button.active {
+  flex-grow: 1.6;
+  background: var(--phone-line);
+  color: #29a2ff;
+}
+.phone-bottom-nav span {
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+.phone-assistant-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  min-height: 68px;
+  border: 1px solid var(--phone-line);
+  border-radius: 20px;
+  box-shadow: 0 2px 8px #0000001f;
+}
+.phone-action-primary,
+.phone-action-secondary {
+  height: 48px;
+  min-width: 0;
+  padding: 0 12px;
+  border-radius: 16px;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+}
+.phone-action-primary {
+  flex: 1.5;
+  background: var(--phone-action);
+}
+.phone-action-secondary {
+  flex: 1;
+  background: var(--phone-subtle);
+}
+.phone-recording-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #ccf894;
+}
+.phone-listening-status {
+  flex: 1;
+  min-width: 0;
+}
+.phone-listening-status strong {
+  display: block;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.phone-voice-wave {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+}
+.phone-voice-wave i {
+  display: block;
+  width: 3px;
+  border-radius: 1.5px;
+  background: var(--phone-ink);
+  animation: voice-level 900ms ease-in-out infinite alternate;
+}
+.phone-voice-wave i:nth-child(even) {
+  background: var(--phone-muted);
+  animation-delay: -450ms;
+}
+@keyframes voice-level {
+  to {
+    transform: scaleY(0.5);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .phone-voice-wave i {
+    animation: none;
+  }
+}
+.phone-voice-feedback {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 18px;
+}
+.phone-assistant-card.answering {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 8px 12px 12px;
+}
+.phone-answer-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.phone-answer-heading strong {
+  flex: 1;
+  font-size: 18px;
+  font-weight: 600;
+}
+.phone-answer-heading button {
+  width: 44px;
+  height: 44px;
+  padding: 10px;
+}
+.phone-answer-content {
+  background: var(--phone-subtle);
+  padding: 8px 12px;
+  border-radius: 16px;
+  font-size: 14px;
+  line-height: 20px;
+  max-height: 160px;
+  overflow: auto;
+}
+.phone-answer-content > strong {
+  display: block;
+  font-weight: 600;
+  margin: 4px 0;
+}
+.phone-answer-price {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.phone-answer-price strong {
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 700;
+}
+.phone-assistant-card.answering > .phone-action-primary {
+  flex: auto;
+}
+.phone-offer-body .phone-order-info {
+  padding: 12px;
+}
+.phone-offer-body .phone-comment {
+  margin-left: 0 !important;
+}
+.phone-offer-overlay .phone-offer-dialog {
+  max-width: 100%;
+}
+@media (max-width: 740px) {
+  .phone-app-footer {
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+}
+/* The order opens as an application screen, with the same layout for smart offers. */
+.phone-offer-overlay {
+  padding: 0;
+  background: white;
+  border-radius: inherit;
+}
+.phone-offer-overlay .phone-offer-dialog {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  max-width: 100%;
+  padding: 2px 10px 24px;
+  margin: 0;
+  border-radius: 0;
+  background: white;
+  color: var(--phone-ink);
+  font-family: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.phone-offer-overlay .phone-route-map {
+  height: 362px;
+  position: relative;
+  background: #f0ebcf;
+  overflow: hidden;
+}
+.phone-map-canvas {
+  position: absolute;
+  width: 370px;
+  height: 362px;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 0;
+}
+.phone-map-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+}
+.phone-route-map > h2 {
+  position: absolute;
+  inset: 8px 0 auto;
+  text-align: center;
+  font-size: 25px;
+  line-height: 32px;
+  font-weight: 700;
+}
+.phone-map-time {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  padding: 3px 5px;
+  height: 49px;
+  border-radius: 4px;
+  color: white;
+  font-size: 16px;
+  line-height: 20px;
+}
+.phone-map-time.pickup {
+  left: 242px;
+  top: 43px;
+  min-width: 57px;
+  background: #2faa39;
+}
+.phone-map-time.trip {
+  left: 262px;
+  top: 75px;
+  min-width: 67px;
+  background: #1e9df2;
+}
+.phone-map-time > img {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.phone-map-marker {
+  position: absolute;
+  left: 285px;
+  top: 136px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  background: #29a2ff;
+  color: white;
+  border-radius: 8px;
+  font-size: 11px;
+}
+.phone-map-car {
+  position: absolute;
+  left: 57px;
+  top: 263px;
+  width: 32px;
+  height: 32px;
+}
+.phone-map-car > img {
+  position: absolute;
+}
+.phone-map-car > img:nth-child(2) {
+  left: 10px;
+  top: 11px;
+}
+.phone-offer-body > .phone-order-info {
+  padding: 10px 2px;
+  background: #f3f3f3;
+}
+.phone-offer-body .phone-customer small {
+  font-size: 10px;
+  line-height: 13px;
+}
+.phone-offer-body .phone-customer small:last-child {
+  display: none;
+}
+.phone-offer-body .phone-addresses {
+  padding-right: 8px;
+}
+.phone-offer-body .phone-addresses > strong,
+.phone-offer-body .phone-addresses > p {
+  position: relative;
+  padding-left: 24px;
+  font-size: 17px;
+  line-height: 22px;
+}
+.phone-offer-body .phone-addresses i {
+  position: absolute;
+  left: 0;
+  top: 8px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border-radius: 8px;
+  background: #29a2ff;
+  font-size: 11px;
+}
+.phone-offer-body .phone-addresses p i {
+  background: #09a216;
+}
+.phone-offer-body .phone-price {
+  padding-left: 24px;
+}
+.phone-offer-body .phone-price strong {
+  color: #09a216;
+}
+.phone-offer-body .phone-distance {
+  display: none;
+}
+.phone-offer-body .phone-transfer {
+  width: 59px;
+}
+.phone-offer-body .phone-comment {
+  padding: 0 8px 0 12px;
+  line-height: 22px;
+}
+.phone-offer-actions {
+  padding: 16px 20px 0;
+}
+.phone-history-route {
+  padding: 12px 20px;
+  background: #eef3e8;
+}
+.phone-history-route h2,
+.phone-history-route p {
+  margin: 0;
+}
+.phone-history-route h2 {
+  margin-bottom: 4px;
+  font-size: 18px;
+}
+.phone-fare-guide {
+  margin-bottom: 14px;
+  padding: 12px;
+  border-radius: 14px;
+  background: #f2f6ec;
+  color: var(--phone-ink);
+}
+.phone-fare-guide p {
+  margin: 5px 0 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.phone-fare-guide button {
+  margin-top: 8px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+}
+.phone-offer-actions .phone-accept {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  height: 56px;
+  margin: 0;
+  padding: 8px;
+  border-radius: 16px;
+  background: var(--phone-action);
+  color: var(--phone-ink);
+  font-size: 22px;
+  line-height: 28px;
+}
+.phone-offer-actions .phone-bid-caption {
+  margin-top: 15px;
+  color: var(--phone-ink);
+  font-size: 16px;
+  line-height: 22px;
+}
+.phone-offer-actions .phone-bids {
+  margin: 10px -4px 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 0.76fr;
+  gap: 10px;
+}
+.phone-offer-actions .phone-bids button {
+  min-height: 48px;
+  padding: 8px 2px;
+  border-radius: 16px;
+  font-size: 18px;
+  white-space: nowrap;
+  background: var(--phone-action);
+  color: var(--phone-ink);
+}
+.phone-offer-actions .phone-close {
+  width: 100%;
+  height: 56px;
+  margin: 13px 0 0;
+  padding: 8px;
+  border-radius: 16px;
+  background: #f3f3f3;
+  color: var(--phone-ink);
+  font-size: 22px;
+  line-height: 28px;
+}
+.phone-custom-price {
+  margin-top: 14px;
+}
+.phone-custom-price .phone-accept {
+  font-size: 18px;
+}
+.phone-smart-reason {
+  padding: 8px 12px;
+  background: #effbdd;
+  text-align: center;
+  font-size: 13px;
+  color: var(--phone-ink);
+}
+.phone-customer small:last-child {
+  display: block;
+  max-width: 70px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phone-offer-body > .phone-order-info {
+  gap: 0 3px;
+  min-height: 179px;
+  padding: 9px 2px;
+}
+.phone-offer-body .phone-comment {
+  margin: 0 !important;
+  padding: 0 8px 0 0;
+}
+.phone-map-attribution {
+  position: absolute;
+  left: 10px;
+  top: 339px;
+  color: #707e58;
+  font-size: 10px;
+  line-height: 14px;
+}
+.voice-controls > a.secondary {
+  display: flex;
+  margin-top: 14px;
+  text-align: center;
+}

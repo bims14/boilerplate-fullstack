@@ -11,12 +11,14 @@ import (
 	"boilerplate/internal/modules/appeals"
 	"boilerplate/internal/modules/audit"
 	"boilerplate/internal/modules/auth"
+	"boilerplate/internal/modules/drivee"
 	"boilerplate/internal/modules/files"
 	"boilerplate/internal/modules/items"
 	"boilerplate/internal/modules/jobs"
 	"boilerplate/internal/modules/mcp"
 	"boilerplate/internal/modules/permissions"
 	"boilerplate/internal/modules/rag"
+	"boilerplate/internal/modules/simulation"
 	"boilerplate/internal/modules/users"
 	"boilerplate/internal/platform/httpx"
 	mw "boilerplate/internal/platform/middleware"
@@ -24,6 +26,7 @@ import (
 )
 
 type handlers struct {
+	drivee      *drivee.Handler
 	auth        *auth.Handler
 	users       *users.Handler
 	permissions *permissions.Handler
@@ -42,6 +45,7 @@ func (a *App) buildHandlers() {
 	a.handlers = handlers{
 		auth: auth.NewHandler(a.Auth, auth.CookieOptions{Secure: a.Cfg.CookieSecure, SameSite: a.Cfg.CookieSameSite,
 			Domain: a.Cfg.CookieDomain, AllowedOrigins: a.Cfg.CORSOrigins}),
+		drivee:      drivee.NewHandler(a.Pool, a.AI),
 		users:       users.NewHandler(a.Users),
 		permissions: permissions.NewHandler(a.Permissions),
 		audit:       audit.NewHandler(a.Audit),
@@ -89,12 +93,42 @@ func (a *App) Router() http.Handler {
 	r.Route("/api/v1", func(api chi.Router) {
 		api.Use(mw.BodyLimit(cfg.Limits.BodyLimit, cfg.FilesMaxSize+(1<<20)))
 		api.Use(a.limit("ip", cfg.Limits.GlobalIPPerMin, mw.ByIP))
+		// WebSocket sessions must live outside the regular request timeout.
+		yandex := simulation.NewYandexRealtime()
+		api.Get("/simulation/yandex", yandex.Status)
+		api.Get("/simulation/yandex/realtime", yandex.ServeHTTP)
+		if cfg.Env == "local" {
+			api.Post("/simulation/yandex/ticket", yandex.Ticket)
+		} else {
+			api.With(authn, perUser).Post("/simulation/yandex/ticket", yandex.Ticket)
+		}
 
 		// Regular request/response endpoints: load shedding + timeout.
 		api.Group(func(r chi.Router) {
 			r.Use(mw.LoadShed(cfg.Limits.MaxInFlight, a.Metrics))
 			r.Use(mw.Timeout(cfg.Limits.RequestTimeout))
 			h.auth.PublicRoutes(r, authLimit)
+			r.Get("/simulation/dataset", simulation.NewHandler(simulation.DataDir()))
+			r.Post("/simulation/commands", simulation.Command)
+			speech := simulation.NewSpeechServer()
+			voice := simulation.NewVoiceAPI()
+			r.Get("/simulation/speech", speech.ServeHTTP)
+			if cfg.Env == "local" {
+				r.Post("/simulation/speech", speech.ServeHTTP)
+				r.Post("/simulation/transcriptions", speech.Transcribe)
+				r.Post("/simulation/voice/offers", voice.Offers)
+				r.Delete("/simulation/voice/offers", voice.Offers)
+				r.Post("/simulation/voice/commands", voice.Commands)
+			} else {
+				r.With(authn, perUser).Post("/simulation/speech", speech.ServeHTTP)
+				r.With(authn, perUser).Post("/simulation/transcriptions", speech.Transcribe)
+				r.With(authn, perUser).Post("/simulation/voice/offers", voice.Offers)
+				r.With(authn, perUser).Delete("/simulation/voice/offers", voice.Offers)
+				r.With(authn, perUser).Post("/simulation/voice/commands", voice.Commands)
+			}
+			experiments := simulation.NewExperimentAPI(simulation.DataDir())
+			r.Get("/simulation/experiments/shifts", experiments.ServeHTTP)
+			r.Get("/simulation/experiments/scenario", experiments.ServeHTTP)
 			r.Group(func(r chi.Router) {
 				r.Use(authn, perUser)
 				h.auth.Routes(r)
@@ -103,6 +137,7 @@ func (a *App) Router() http.Handler {
 				h.audit.Routes(r)
 				h.items.Routes(r)
 				h.appeals.Routes(r)
+				h.drivee.Routes(r, uploadLimit, a.limit("drivee-speech", 60, mw.ByUser))
 				a.appealTracesRoutes(r)
 				h.files.Routes(r, uploadLimit)
 				h.jobs.Routes(r)

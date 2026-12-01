@@ -30,7 +30,7 @@ worker: ## Run the queue worker on the host
 	$(MAKE) -C backend worker
 
 frontend: ## Run the Vite dev server (API address from VITE_API_URL)
-	cd frontend && npm install && npm run dev
+	cd frontend && npm ci && npm run dev
 
 test: ## Backend unit tests + frontend tests
 	$(MAKE) -C backend test
@@ -56,9 +56,8 @@ seed: ## Apply migrations and create dev users
 seed-corpus: ## Seed the shared MFC RAG corpus into a running stack
 	API_URL=$(API_URL) ./scripts/seed-corpus.sh
 
-gen: ## Regenerate sqlc code and frontend API types from docs/openapi.yaml
+gen: ## Regenerate sqlc backend code
 	$(MAKE) -C backend gen
-	cd frontend && npm run gen:api
 
 smoke: ## End-to-end smoke test against a running stack
 	API_URL=$(API_URL) ./scripts/smoke.sh
@@ -71,3 +70,27 @@ logs: ## Tail logs
 
 clean: ## Stop everything and delete volumes
 	$(COMPOSE) $(ALL) --profile infra down -v
+
+.PHONY: sandbox lab
+sandbox: ## Run the CSV sandbox API without Postgres or Redis (frontend: npm run dev)
+	cd backend && HTTP_ADDR="$${HTTP_ADDR:-127.0.0.1:18080}" go run ./cmd/sandbox
+
+lab: ## Run Drivee Lab locally (Vite :5173, CSV API :18080)
+	bash scripts/run-lab.sh
+
+DEPLOY_HOST ?= ubuntuuser@195.208.93.38
+DEPLOY_PATH ?= /home/ubuntuuser/boilerplate-fullstack
+DEPLOY_KEY ?= $(HOME)/.ssh/hsvds
+DEPLOY_BUILD_ENV ?= .env.nginx.example
+DEPLOY = bash deploy/nginx/update.sh "$(DEPLOY_HOST)" "$(DEPLOY_PATH)" "$(DEPLOY_KEY)" "$(DEPLOY_BUILD_ENV)"
+
+.PHONY: deploy deploy-api deploy-frontend
+
+deploy: ## Build Drivee Lab locally and update the VM
+	$(DEPLOY) api frontend
+
+deploy-api: ## Rebuild and publish only the sandbox API image
+	$(DEPLOY) api
+
+deploy-frontend: ## Rebuild and publish only the frontend image
+	$(DEPLOY) frontend

@@ -1,0 +1,46 @@
+[
+  {
+    "price": 400,
+    "suggested": 500,
+    "duration": 600,
+    "pickup": 200,
+    "minPrice": 300,
+    "maxPickup": 1000,
+    "rate": 2290,
+    "bid": 460,
+    "fits": true
+  },
+  {
+    "price": 150,
+    "suggested": 200,
+    "duration": 1800,
+    "pickup": 4000,
+    "minPrice": 0,
+    "maxPickup": 0,
+    "rate": 227,
+    "bid": 173,
+    "fits": true
+  },
+  {
+    "price": 100,
+    "suggested": 90,
+    "duration": 10,
+    "pickup": 0,
+    "minPrice": 200,
+    "maxPickup": 0,
+    "rate": 6000,
+    "bid": 100,
+    "fits": false
+  },
+  {
+    "price": 500,
+    "suggested": 520,
+    "duration": 100,
+    "pickup": 2000,
+    "minPrice": 0,
+    "maxPickup": 1000,
+    "rate": 4639,
+    "bid": 520,
+    "fits": false
+  }
+]

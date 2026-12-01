@@ -1,4 +1,5 @@
 .env
+.env.nginx
 *.local
 node_modules/
 dist/
@@ -8,4 +9,5 @@ backend/tmp/
 backend/data/
 frontend/playwright-report/
 frontend/test-results/
+frontend/public/vad/
 .DS_Store

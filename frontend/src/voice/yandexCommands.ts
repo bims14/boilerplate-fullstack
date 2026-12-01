@@ -1,0 +1,236 @@
+import { estimate, phoneReducer, rankedOrders, type PhoneAction, type PhoneState } from './model'
+import { parseFastCommand } from './speech'
+import type { VoiceDecision } from './DuplexVoice'
+
+export type YandexScreenMode =
+  'feed' | 'order_card' | 'smart_notification' | 'bidding' | 'pickup' | 'trip' | 'inactive'
+export function yandexVoiceContext(state: PhoneState) {
+  const pending = state.orders.find((o) => o.status === 'bid')
+  const selected = rankedOrders(state).find((o) => o.id === state.modalId)
+  const screen_mode: YandexScreenMode = state.activeId
+    ? state.phase === 'trip'
+      ? 'trip'
+      : 'pickup'
+    : pending
+      ? 'bidding'
+      : selected && state.modalUntil !== undefined && state.time < state.modalUntil
+        ? 'smart_notification'
+        : selected && state.modalUntil === undefined
+          ? 'order_card'
+          : state.tab === 'feed' || state.tab === 'priority'
+            ? 'feed'
+            : 'inactive'
+  const defaultOrder =
+    screen_mode === 'smart_notification' || screen_mode === 'order_card' ? selected : undefined
+  const order_actions_enabled = ['feed', 'order_card', 'smart_notification'].includes(screen_mode)
+  return {
+    screen_mode,
+    generation: state.generation,
+    active_order_id: defaultOrder?.id ?? null,
+    active_order_revision: defaultOrder ? (defaultOrder.bidAttempt ?? 0) : null,
+    order_reference_required: screen_mode === 'feed',
+    wake_word_required: screen_mode !== 'smart_notification',
+    order_actions_enabled,
+    allowed_commands: order_actions_enabled
+      ? [
+          'ACCEPT',
+          'SKIP',
+          'INCREASE',
+          'STOP',
+          'REPEAT',
+          'SELECT',
+          'ANNOUNCE',
+          'SUGGEST',
+          'FILTER',
+          'SETTINGS',
+          'RESET_FILTERS',
+          'EARNINGS',
+        ]
+      : ['STOP'],
+    orders: rankedOrders(state).map((o, i) => ({
+      number: i + 1,
+      id: o.id,
+      revision: o.bidAttempt ?? 0,
+      price: o.price,
+      from: o.from.slice(0, 80),
+      to: o.to.slice(0, 80),
+    })),
+  }
+}
+
+export interface YandexBinding {
+  generation: number
+  orderId?: string
+  activeOffer: boolean
+  mode: YandexScreenMode
+  orders: { id: string; revision: number; price: number }[]
+}
+export interface YandexCommandResult {
+  ok: boolean
+  message: string
+  silent?: boolean
+  repeat?: boolean
+  clarification?: boolean
+}
+
+export function captureYandexBinding(state: PhoneState): YandexBinding {
+  const context = yandexVoiceContext(state)
+  return {
+    generation: state.generation,
+    orderId: context.active_order_id ?? undefined,
+    mode: context.screen_mode,
+    activeOffer: context.screen_mode === 'smart_notification',
+    orders: rankedOrders(state).map((o) => ({ id: o.id, revision: o.bidAttempt ?? 0, price: o.price })),
+  }
+}
+
+// Model tool arguments never enter this function. Only the provider's final
+// transcription is parsed, against the snapshot captured at speech onset.
+export async function executeYandexCommand(
+  text: string,
+  binding: YandexBinding,
+  signal: AbortSignal,
+  getState: () => PhoneState,
+  apply: (action: PhoneAction) => void,
+  api = (import.meta.env.VITE_API_URL || '').replace(/\/$/, ''),
+): Promise<YandexCommandResult> {
+  signal = AbortSignal.any([signal, AbortSignal.timeout(8000)])
+  const reject = (message: string, silent = false): YandexCommandResult => ({ ok: false, message, silent })
+  const currentContext = () => yandexVoiceContext(getState())
+  const sameContext = () =>
+    currentContext().screen_mode === binding.mode &&
+    currentContext().active_order_id === (binding.orderId ?? null)
+  if (signal.aborted || getState().generation !== binding.generation || !sameContext())
+    return reject('Сессия уже завершена.', true)
+  const addressed = /^дима(?:[\s,.:!?]+|$)/i.test(text.trim())
+  if (!binding.activeOffer && !addressed) return reject('Нет обращения к помощнику', true)
+  const normalized = text
+    .trim()
+    .toLowerCase()
+    .replace(/^дима[\s,.:!?]*/, '')
+    .replace(/[.!?]+$/, '')
+    .trim()
+  if (/^(стоп|остановись)$/.test(normalized)) return { ok: true, message: '', silent: true }
+  if (!currentContext().order_actions_enabled) return reject('Сейчас действия с заказами недоступны.', true)
+  if (/^повтори(?: заказ)?$/.test(normalized)) {
+    if (binding.mode === 'feed')
+      return { ...reject('Укажите номер заказа и повторите команду.'), clarification: true }
+    return { ok: true, message: '', repeat: true, silent: true }
+  }
+  const intent = parseFastCommand(text)
+  if (!intent.kind) return reject('Не понял команду. Повторите, указав заказ и действие.')
+  const requiresOrder = ['accept', 'skip', 'bid', 'select', 'announce', 'suggest'].includes(intent.kind)
+  if (requiresOrder && binding.mode === 'feed' && intent.orderIndex === undefined)
+    return { ...reject('Укажите номер заказа и повторите команду.'), clarification: true }
+  const target =
+    intent.orderIndex === undefined
+      ? binding.orders.find((o) => o.id === binding.orderId)
+      : binding.orders[intent.orderIndex - 1]
+  const valid = () => {
+    const state = getState(),
+      order = state.orders.find((o) => o.id === target?.id)
+    return (
+      !signal.aborted &&
+      state.generation === binding.generation &&
+      sameContext() &&
+      !state.activeId &&
+      !state.orders.some((o) => o.status === 'bid') &&
+      (!target ||
+        Boolean(
+          order &&
+          order.status === 'feed' &&
+          order.expires > state.time &&
+          (order.bidAttempt ?? 0) === target.revision &&
+          order.price === target.price &&
+          estimate(order, state.settings).fits,
+        )) &&
+      (!binding.activeOffer ||
+        (state.modalId === binding.orderId &&
+          state.modalUntil !== undefined &&
+          state.time < state.modalUntil))
+    )
+  }
+  if (!valid()) return reject('Заказ или голосовая сессия уже изменились. Повторите команду.')
+  const mutation = ['accept', 'skip', 'bid'].includes(intent.kind)
+  if ((mutation || ['select', 'announce', 'suggest'].includes(intent.kind)) && !target)
+    return { ...reject('Укажите номер заказа из текущей ленты.'), clarification: true }
+  let token = ''
+  const post = async (path: string, body: unknown) => {
+    const response = await fetch(api + '/api/v1/simulation/voice/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    })
+    if (!response.ok) throw new Error('Не удалось проверить команду на Go-сервере. Действие не выполнено.')
+    return response.json()
+  }
+  try {
+    let decision: VoiceDecision | undefined
+    if (mutation && target) {
+      let canonical = intent.kind === 'accept' ? 'прими' : 'пропусти'
+      if (intent.kind === 'bid') {
+        const price = intent.bidChange
+          ? Math.round(
+              target.price * (intent.bidChange.unit === 'percent' ? 1 + intent.bidChange.value / 100 : 1) +
+                (intent.bidChange.unit === 'rubles' ? intent.bidChange.value : 0),
+            )
+          : intent.price
+        const increase = price - target.price
+        if (!Number.isSafeInteger(increase) || increase <= 0 || increase > 100000)
+          return reject('Назовите положительную надбавку к цене заказа.')
+        canonical = `повысь цену на ${increase} рублей`
+      }
+      const lease = (await post('offers', {
+        order_id: target.id,
+        generation: binding.generation,
+        revision: target.revision,
+        price: target.price,
+        narration: '',
+      })) as { token: string }
+      token = lease.token
+      if (!valid()) return reject('Заказ уже изменился. Действие не выполнено.')
+      decision = (await post('commands', {
+        token,
+        request_id: crypto.randomUUID(),
+        text: canonical,
+      })) as VoiceDecision
+      if (
+        !valid() ||
+        decision.order_id !== target.id ||
+        decision.generation !== binding.generation ||
+        decision.revision !== target.revision ||
+        decision.action !== { accept: 'ACCEPT', skip: 'SKIP', bid: 'INCREASE' }[intent.kind]
+      )
+        return reject('Команда больше не актуальна. Действие не выполнено.')
+    }
+    if (!valid()) return reject('Сессия завершена. Действие не выполнено.')
+    const action: PhoneAction = {
+      type: 'command',
+      text,
+      generation: binding.generation,
+      orderId: target?.id,
+      commandId: decision?.command_id,
+      expectedRevision: decision?.revision,
+      intent: decision ? { kind: intent.kind, price: decision.price ?? 0, pickup_m: 0 } : intent,
+      bidDelayRoll: Math.random(),
+    }
+    const state = getState(),
+      next = phoneReducer(state, action)
+    if (next === state) return reject('Заказ уже недоступен. Действие не выполнено.')
+    // Apply the exact action/roll evaluated above; the reducer checks it again.
+    apply(action)
+    const message = next.logs.find(
+      (log) => log.kind === 'assistant' && log.id > (state.logs[0]?.id ?? 0),
+    )?.text
+    return { ok: true, message: message ?? 'Команда выполнена.' }
+  } finally {
+    if (token)
+      void fetch(api + '/api/v1/simulation/voice/offers', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+        signal: AbortSignal.timeout(3000),
+      }).catch(() => {})
+  }
+}
