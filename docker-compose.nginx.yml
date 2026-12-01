@@ -15,6 +15,10 @@ services:
       DRIVEE_SPEECH_KEY: ${DRIVEE_SPEECH_KEY:-}
       DRIVEE_TTS_MODEL: ${DRIVEE_TTS_MODEL:-}
       DRIVEE_TTS_VOICE: ${DRIVEE_TTS_VOICE:-}
+      YANDEX_CLOUD_API_KEY: ${YANDEX_CLOUD_API_KEY:-}
+      YANDEX_CLOUD_FOLDER_ID: ${YANDEX_CLOUD_FOLDER_ID:-}
+      YANDEX_REALTIME_MODEL: ${YANDEX_REALTIME_MODEL:-speech-realtime-max-tts-live/latest}
+      YANDEX_PROMPT_ID: ${YANDEX_PROMPT_ID:-}
     volumes:
       - type: bind
         source: ${SIMULATION_DATA_HOST_DIR:?set SIMULATION_DATA_HOST_DIR in .env.nginx}

@@ -7,6 +7,8 @@ export const speechModels = [
 ] as const
 export type SpeechModel = (typeof speechModels)[number]['id']
 export interface SpeechSettings {
+  engine: 'routerai' | 'yandex'
+  engineVersion: number
   enabled: boolean
   pointA: boolean
   pointB: boolean
@@ -33,6 +35,8 @@ export interface SpeechSettings {
   wakeWordEnabled: boolean
 }
 export const speechDefaults: SpeechSettings = {
+  engine: 'yandex',
+  engineVersion: 1,
   enabled: false,
   pointA: true,
   pointB: true,
@@ -74,6 +78,7 @@ export function loadSpeechSettings(): SpeechSettings {
               mode: ['brief', 'full'],
               frequency: ['normal', 'rare'],
               provider: ['routerai', 'browser'],
+              engine: ['routerai', 'yandex'],
               model: speechModels.map((model) => model.id),
               sttModel: ['openai/whisper-large-v3-turbo', 'openai/gpt-4o-mini-transcribe'],
               listeningMode: ['button', 'smart'],
@@ -85,6 +90,8 @@ export function loadSpeechSettings(): SpeechSettings {
     // One-time switch for installations that saved the former Mini default.
     // Subsequent explicit selections of Whisper remain persistent.
     if (raw.sttModelVersion !== speechDefaults.sttModelVersion) s.sttModel = speechDefaults.sttModel
+    // Apply the new default once; later explicit choices remain persistent.
+    if (raw.engineVersion !== speechDefaults.engineVersion) s.engine = speechDefaults.engine
     s.rate = speechRate(raw.rate)
     return s
   } catch {
@@ -297,6 +304,7 @@ export function parseFastCommand(text: string): PhoneCommandIntent {
     'сколько поставить': 'suggest',
     'подскажи ставку': 'suggest',
     'какую цену предложить': 'suggest',
+    'сколько стоит заказ': 'suggest',
     'сбрось фильтры': 'reset',
     'сбрось условия': 'reset',
     'сбросить условия': 'reset',

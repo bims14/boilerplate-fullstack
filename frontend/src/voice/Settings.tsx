@@ -188,44 +188,69 @@ export function VoiceSettings({
             />
           </label>
           <label className="speech-select">
-            Режим микрофона
+            Голосовой движок
             <select
-              value={s.listeningMode}
-              onChange={(e) =>
-                onChange({ ...s, listeningMode: e.target.value as SpeechSettings['listeningMode'] })
-              }
+              value={s.engine}
+              onChange={(e) => onChange({ ...s, engine: e.target.value as SpeechSettings['engine'] })}
             >
-              <option value="button">По кнопке</option>
-              <option value="smart">Смарт-уведомления · ответ голосом</option>
+              <option value="routerai">Текущий · RouterAI / браузер</option>
+              <option value="yandex">Яндекс · Realtime агент</option>
             </select>
           </label>
-          <SmartNotificationControls settings={s} onChange={onChange} />
-          <label className="speech-select">
-            Распознавание речи · RouterAI
-            <select
-              value={s.sttModel}
-              onChange={(e) => onChange({ ...s, sttModel: e.target.value as SpeechSettings['sttModel'] })}
-            >
-              <option value="openai/whisper-large-v3-turbo">Whisper Large v3 Turbo · основной</option>
-              <option value="openai/gpt-4o-mini-transcribe">GPT-4o mini Transcribe · дополнительный</option>
-            </select>
-          </label>
-          <details className="voice-settings-help">
-            <summary>Как включается микрофон</summary>
-            <p>
-              Кодовые слова требуют фонового микрофона. При скрытии вкладки прослушивание останавливается. У
-              смарт-уведомления приоритет; во время торгов и активной поездки фон выключен. В ленте
-              используется локальный VAD и RouterAI STT. Ручной ввод по кнопке сохраняет распознавание
-              браузера.
+          {s.engine === 'yandex' && (
+            <p className="voice-hint">
+              Вернитесь к тестированию и нажмите «Подключить Диму · Яндекс». Распознавание и озвучка работают
+              через Яндекс. В ленте обращайтесь «Дима», во время входящего заказа можно сказать «прими»,
+              «пропусти» или «повысь на 50 рублей». Скрытие вкладки отключает микрофон.
             </p>
-          </details>
+          )}
+          {s.engine !== 'yandex' && (
+            <>
+              <label className="speech-select">
+                Режим микрофона
+                <select
+                  value={s.listeningMode}
+                  onChange={(e) =>
+                    onChange({ ...s, listeningMode: e.target.value as SpeechSettings['listeningMode'] })
+                  }
+                >
+                  <option value="button">По кнопке</option>
+                  <option value="smart">Смарт-уведомления · ответ голосом</option>
+                </select>
+              </label>
+              <SmartNotificationControls settings={s} onChange={onChange} />
+              <label className="speech-select">
+                Распознавание речи · RouterAI
+                <select
+                  value={s.sttModel}
+                  onChange={(e) => onChange({ ...s, sttModel: e.target.value as SpeechSettings['sttModel'] })}
+                >
+                  <option value="openai/whisper-large-v3-turbo">Whisper Large v3 Turbo · основной</option>
+                  <option value="openai/gpt-4o-mini-transcribe">
+                    GPT-4o mini Transcribe · дополнительный
+                  </option>
+                </select>
+              </label>
+              <details className="voice-settings-help">
+                <summary>Как включается микрофон</summary>
+                <p>
+                  Кодовые слова требуют фонового микрофона. При скрытии вкладки прослушивание останавливается.
+                  У смарт-уведомления приоритет; во время торгов и активной поездки фон выключен. В ленте
+                  используется локальный VAD и RouterAI STT. Ручной ввод по кнопке сохраняет распознавание
+                  браузера.
+                </p>
+              </details>
+            </>
+          )}
         </section>
         <section className="voice-settings-card panel" aria-labelledby="voice-speech-settings">
           <h2 id="voice-speech-settings">
             <Volume2 size={20} />
             Озвучка
           </h2>
-          <SpeechSpeed rate={s.rate} onChange={(rate) => onChange({ ...s, rate })} />
+          {s.engine !== 'yandex' && (
+            <SpeechSpeed rate={s.rate} onChange={(rate) => onChange({ ...s, rate })} />
+          )}
           <h3>Что читать в заказе</h3>
           {fields
             .filter((f) => f.key !== 'voiceControl')
@@ -271,17 +296,19 @@ export function VoiceSettings({
           <label className="speech-select">
             Язык<span>Русский</span>
           </label>
-          <label className="speech-select">
-            Синтез речи
-            <select
-              value={s.provider}
-              onChange={(e) => onChange({ ...s, provider: e.target.value as SpeechSettings['provider'] })}
-            >
-              <option value="routerai">RouterAI</option>
-              <option value="browser">Браузер · без запроса к RouterAI</option>
-            </select>
-          </label>
-          {s.provider === 'routerai' && (
+          {s.engine !== 'yandex' && (
+            <label className="speech-select">
+              Синтез речи
+              <select
+                value={s.provider}
+                onChange={(e) => onChange({ ...s, provider: e.target.value as SpeechSettings['provider'] })}
+              >
+                <option value="routerai">RouterAI</option>
+                <option value="browser">Браузер · без запроса к RouterAI</option>
+              </select>
+            </label>
+          )}
+          {s.engine !== 'yandex' && s.provider === 'routerai' && (
             <label className="speech-select">
               Модель Text to Speech
               <select
@@ -296,7 +323,12 @@ export function VoiceSettings({
               </select>
             </label>
           )}
-          <button className="speech-preview" onClick={onPreview} disabled={!preview}>
+          {s.engine === 'yandex' && (
+            <p className="voice-hint">
+              Голос Яндекса: Ирина. Проверить звучание можно после подключения на экране тестирования.
+            </p>
+          )}
+          <button className="speech-preview" onClick={onPreview} disabled={!preview || s.engine === 'yandex'}>
             <Play size={15} />
             Прослушать пример
           </button>
@@ -310,7 +342,11 @@ export function VoiceSettings({
             </p>
           )}
           {latency !== null && <p className="voice-hint">До начала звука: {latency} мс.</p>}
-          <p className="voice-hint">Облачная озвучка оплачивается из баланса RouterAI.</p>
+          <p className="voice-hint">
+            {s.engine === 'yandex'
+              ? 'Распознавание и озвучка оплачиваются из баланса Яндекса.'
+              : 'Облачная озвучка оплачивается из баланса RouterAI.'}
+          </p>
         </section>
         <section className="voice-settings-card panel" aria-labelledby="voice-order-settings">
           <h2 id="voice-order-settings">
@@ -338,7 +374,7 @@ export function VoiceSettings({
             Сбросить фильтры
           </button>
           <p className="voice-hint">
-            Фильтры меняют ленту. Пороги дохода учитывают цену, комиссию, расходы, подачу и время поездки.
+            Комиссия и расходы участвуют в расчёте суммы, которая останется водителю, и в сравнении заказов.
           </p>
           <h3>Торги с пассажиром</h3>
           <BidTimingSettings settings={bidSettings} onChange={onBidSettings} />

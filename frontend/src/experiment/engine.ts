@@ -54,6 +54,8 @@ export interface Config {
   acceptProbability: number
   winProbability: number
   adherence: number
+  decisionInterval: number
+  orderLifetime: number
   radius: number
   minPrice: number
   minRate: number
@@ -67,6 +69,8 @@ export const defaults: Config = {
   acceptProbability: 0.7,
   winProbability: 0.65,
   adherence: 0.75,
+  decisionInterval: 15,
+  orderLifetime: 180,
   radius: 15,
   minPrice: 0,
   minRate: 0,
@@ -132,6 +136,13 @@ export interface Sample {
   baseline: number
   smart: number
 }
+export interface DecisionDifference {
+  at: number
+  baseline?: RunEvent
+  smart?: RunEvent
+  smartAvailable: number
+  smartRanked: number
+}
 export interface Experiment {
   time: number
   running: boolean
@@ -141,6 +152,7 @@ export interface Experiment {
   smart: World
   samples: Sample[]
   generation: number
+  firstDifference?: DecisionDifference
 }
 const freshMetrics = (): Metrics => ({
   gross: 0,
@@ -200,10 +212,10 @@ export function pickupKm(s: Scenario, from: string, to: string): number {
   const km = s.distances[`${from}:${to}`] ?? s.distances[`${to}:${from}`]
   return km === undefined ? Infinity : Math.max(0.3, km)
 }
-export function available(o: MarketOrder, time: number, w: World): boolean {
+export function available(o: MarketOrder, time: number, w: World, lifetime = defaults.orderLifetime): boolean {
   return (
     o.at <= time &&
-    time - o.at < 180 &&
+    time - o.at < lifetime &&
     (o.cancelAt === undefined || o.cancelAt > time) &&
     (o.competitorAt === undefined || o.competitorAt > time) &&
     !w.seen.includes(o.id) &&
@@ -230,14 +242,14 @@ function revenuePolicy(c: Config) {
 export function choices(s: Scenario, w: World, c: Config, time: number): Choice[] {
   const policy = revenuePolicy(c)
   return s.orders
-    .filter((o) => available(o, time, w) && s.zones.includes(o.from) && s.zones.includes(o.to))
+    .filter((o) => available(o, time, w, c.orderLifetime) && s.zones.includes(o.from) && s.zones.includes(o.to))
     .map((o) => {
       const pickup = pickupKm(s, w.zone, o.from)
       const { pickupSeconds, perHour: grossPerHour } = offerRevenue(o.price, pickup * 1000, o.duration, policy)
       const nextWait = expectedWait(s, o.to, time)
       const net = o.price * (1 - c.commission) - (pickup + o.distance) * c.costPerKm
       const seconds =
-        5 + c.winProbability * (pickupSeconds + o.duration + nextWait) + (1 - c.winProbability) * 15
+        5 + c.winProbability * (pickupSeconds + o.duration + nextWait) + (1 - c.winProbability) * c.decisionInterval
       const rate =
         ((c.winProbability * net - (c.fixedPerHour * seconds) / 3600) / Math.max(60, seconds)) * 3600
       const reason = `${detailFormatter.format(o.price)} ₽ · подача ${detailFormatter.format(pickupSeconds / 60)} мин (${detailFormatter.format(pickup)} км) · поездка ${detailFormatter.format(o.duration / 60)} мин`
@@ -283,7 +295,7 @@ function simulateSecond(s: Scenario, w: World, c: Config, time: number) {
     }
     if (w.phase === 'offered') {
       const responded = draw(c.seed, o.id, 'respond') < c.acceptProbability
-      const marketOpen = available(o, time, { ...w, seen: w.seen.filter((id) => id !== o.id) })
+      const marketOpen = available(o, time, { ...w, seen: w.seen.filter((id) => id !== o.id) }, c.orderLifetime)
       if (!responded) {
         m.declined++
         note(w, time, 'decline', o.id, 'Водитель отклонил предложение')
@@ -329,7 +341,7 @@ function simulateSecond(s: Scenario, w: World, c: Config, time: number) {
       note(w, time, 'done', o.id, `Поездка завершена · ${o.price} ₽`)
     }
   }
-  if (w.phase !== 'idle' || time % 15 !== 0) return
+  if (w.phase !== 'idle' || time % c.decisionInterval !== 0) return
   const candidates = choices(s, w, c, time)
   const nearest = [...candidates].sort((a, b) => a.pickup - b.pickup || a.orderId.localeCompare(b.orderId))
   const ranked =
@@ -437,7 +449,12 @@ export function net(m: Metrics, c: Config, time: number): number {
 export function netPerHour(m: Metrics, c: Config, time: number): number {
   return time > 0 ? (net(m, c, time) * 3600) / time : 0
 }
-export function advanceExperiment(state: Experiment, s: Scenario, seconds: number): Experiment {
+export function advanceExperiment(
+  state: Experiment,
+  s: Scenario,
+  seconds: number,
+  { stopAtDifference = false, recordSamples = true } = {},
+): Experiment {
   if (!state.running) return state
   const e = structuredClone(state),
     end = Math.min(s.duration, e.time + seconds)
@@ -445,7 +462,20 @@ export function advanceExperiment(state: Experiment, s: Scenario, seconds: numbe
     e.time++
     simulateSecond(s, e.baseline, e.config, e.time)
     simulateSecond(s, e.smart, e.config, e.time)
-    if (e.time % 30 === 0 || e.time === s.duration) {
+    if (!e.firstDifference) {
+      const baseline = e.baseline.events[0], smart = e.smart.events[0]
+      const baseOffer = baseline?.type === 'offer' && baseline.at === e.time ? baseline : undefined
+      const smartOffer = smart?.type === 'offer' && smart.at === e.time ? smart : undefined
+      if (baseOffer?.orderId !== smartOffer?.orderId)
+        e.firstDifference = {
+          at: e.time,
+          baseline: baseOffer,
+          smart: smartOffer,
+          smartAvailable: e.smart.availableOptions,
+          smartRanked: e.smart.alternatives.length,
+        }
+    }
+    if (recordSamples && (e.time % 30 === 0 || e.time === s.duration || e.firstDifference?.at === e.time)) {
       const h = historical(s, e.time)
       e.samples.push({
         at: e.time,
@@ -454,8 +484,9 @@ export function advanceExperiment(state: Experiment, s: Scenario, seconds: numbe
         smart: net(e.smart.metrics, e.config, e.time),
       })
     }
+    if (stopAtDifference && e.firstDifference) break
   }
-  if (e.time >= s.duration) e.running = false
+  if (e.time >= s.duration || (stopAtDifference && e.firstDifference)) e.running = false
   return e
 }
 export type LabAction =
@@ -463,6 +494,7 @@ export type LabAction =
   | { type: 'toggle' }
   | { type: 'speed'; speed: number }
   | { type: 'seek'; time: number }
+  | { type: 'firstDifference' }
   | { type: 'configure'; config: Config }
   | { type: 'reset' }
 export function labReducer(e: Experiment, a: LabAction, s: Scenario): Experiment {
@@ -473,12 +505,17 @@ export function labReducer(e: Experiment, a: LabAction, s: Scenario): Experiment
     const next = createExperiment(s, a.type === 'configure' ? a.config : e.config)
     return { ...next, speed: e.speed, generation: e.generation + 1 }
   }
+  if (a.type === 'firstDifference') {
+    if (e.firstDifference) return labReducer(e, { type: 'seek', time: e.firstDifference.at }, s)
+    return advanceExperiment({ ...e, running: true }, s, s.duration - e.time, { stopAtDifference: true })
+  }
   if (a.type === 'seek') {
-    const fresh = createExperiment(s, e.config)
+    const target = Math.max(0, Math.min(s.duration, Math.round(a.time)))
+    const start = target >= e.time ? e : createExperiment(s, e.config)
     const next = advanceExperiment(
-      { ...fresh, running: true },
+      { ...start, running: true },
       s,
-      Math.max(0, Math.min(s.duration, Math.round(a.time))),
+      target - start.time,
     )
     return { ...next, running: false, speed: e.speed, generation: e.generation }
   }

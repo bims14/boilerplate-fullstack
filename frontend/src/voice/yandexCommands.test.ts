@@ -1,0 +1,190 @@
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
+import { initialPhone, phoneReducer, type PhoneAction } from './model'
+import { captureYandexBinding, executeYandexCommand, yandexVoiceContext } from './yandexCommands'
+
+let state = initialPhone()
+let calls: { url: string; body: Record<string, unknown> }[]
+const apply = (action: PhoneAction) => {
+  state = phoneReducer(state, action)
+}
+const command = (
+  text: string,
+  binding = captureYandexBinding(state),
+  signal = new AbortController().signal,
+) => executeYandexCommand(text, binding, signal, () => state, apply, '')
+
+beforeEach(() => {
+  state = initialPhone()
+  state.modalId = undefined
+  state.modalUntil = undefined
+  calls = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body))
+      calls.push({ url, body })
+      if (init.method === 'DELETE') return { ok: true, json: async () => ({}) }
+      if (url.endsWith('/offers')) return { ok: true, json: async () => ({ token: 'lease' }) }
+      const offer = calls.find((call) => call.url.endsWith('/offers'))!.body
+      return {
+        ok: true,
+        json: async () => ({
+          action: body.text === 'прими' ? 'ACCEPT' : body.text === 'пропусти' ? 'SKIP' : 'INCREASE',
+          price: 600,
+          order_id: offer.order_id,
+          generation: offer.generation,
+          revision: offer.revision,
+          command_id: body.request_id,
+        }),
+      }
+    }),
+  )
+})
+afterEach(() => vi.unstubAllGlobals())
+
+it('requires Дима in the idle feed and rejects ambiguous/negated speech', async () => {
+  for (const text of [
+    'возьми первый заказ',
+    'Дима, не принимай первый заказ',
+    'Дима, возьми первый или второй заказ',
+  ]) {
+    expect((await command(text)).ok).toBe(false)
+  }
+  expect(calls).toHaveLength(0)
+  expect(state.activeId).toBeUndefined()
+})
+
+it('binds an ordinal to its captured order and verifies mutations through Go', async () => {
+  const binding = captureYandexBinding(state),
+    id = binding.orders[1].id
+  state.orders.reverse()
+  const result = await command('Дима, возьми второй заказ', binding)
+  expect(result.ok).toBe(true)
+  expect(state.activeId).toBe(id)
+  expect(calls[0].body.order_id).toBe(id)
+  expect(calls[1].body.text).toBe('прими')
+  expect(calls.at(-1)?.body.token).toBe('lease')
+})
+
+it('rejects stale orders after an asynchronous lease response', async () => {
+  const binding = captureYandexBinding(state),
+    originalFetch = fetch
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit) => {
+      const response = await originalFetch(url, init)
+      if (init.method === 'POST' && url.endsWith('/offers')) state.orders[0].status = 'expired'
+      return response
+    }),
+  )
+  expect((await command('Дима, возьми первый заказ', binding)).ok).toBe(false)
+  expect(state.activeId).toBeUndefined()
+  expect(calls.some((call) => call.url.endsWith('/commands'))).toBe(false)
+})
+
+it('rejects an aborted or reset utterance, including repeat', async () => {
+  const binding = captureYandexBinding(state)
+  const controller = new AbortController()
+  controller.abort()
+  expect((await command('Дима, возьми первый заказ', binding, controller.signal)).ok).toBe(false)
+  state = initialPhone(state.generation + 1)
+  expect((await command('Дима, повтори', binding)).ok).toBe(false)
+  expect(calls).toHaveLength(0)
+})
+
+it('accepts a bare command only during a live incoming offer', async () => {
+  state.modalId = state.orders[0].id
+  state.modalUntil = state.time + 30
+  expect((await command('прими')).ok).toBe(true)
+  expect(state.activeId).toBe(state.orders[0].id)
+})
+
+it('does not execute a second mutation for an already accepted order', async () => {
+  const binding = captureYandexBinding(state)
+  await command('Дима, возьми первый заказ', binding)
+  const count = calls.length
+  expect((await command('Дима, возьми первый заказ', binding)).ok).toBe(false)
+  expect(calls).toHaveLength(count)
+})
+
+it('keeps STOP and REPEAT free of order mutations', async () => {
+  state.modalId = state.orders[0].id
+  const initial = structuredClone(state)
+  expect(await command('Дима, стоп')).toMatchObject({ ok: true, silent: true })
+  expect(await command('Дима, повтори')).toMatchObject({ ok: true, repeat: true })
+  expect(state).toEqual(initial)
+  expect(calls).toHaveLength(0)
+})
+
+it('requires an explicit order in the feed even when the UI has a focused order', async () => {
+  state.focusId = state.orders[0].id
+  expect(yandexVoiceContext(state)).toMatchObject({
+    screen_mode: 'feed',
+    active_order_id: null,
+    order_reference_required: true,
+  })
+  expect(await command('Дима, прими')).toMatchObject({ ok: false, clarification: true })
+  expect(await command('Дима, повысь на 50 рублей')).toMatchObject({ ok: false, clarification: true })
+  expect(calls).toHaveLength(0)
+  expect(state.activeId).toBeUndefined()
+})
+
+it('binds a manually opened card without an ordinal while still requiring Дима', async () => {
+  state.modalId = state.orders[1].id
+  expect(yandexVoiceContext(state)).toMatchObject({
+    screen_mode: 'order_card',
+    active_order_id: state.orders[1].id,
+    order_reference_required: false,
+    wake_word_required: true,
+  })
+  expect((await command('прими')).ok).toBe(false)
+  expect((await command('Дима, прими')).ok).toBe(true)
+  expect(state.activeId).toBe(state.orders[1].id)
+})
+
+it('does not retarget an interrupted smart notification to a new one', async () => {
+  state.modalId = state.orders[0].id
+  state.modalUntil = state.time + 30
+  const binding = captureYandexBinding(state)
+  expect(yandexVoiceContext(state)).toMatchObject({
+    screen_mode: 'smart_notification',
+    order_reference_required: false,
+    wake_word_required: false,
+  })
+  state.modalId = state.orders[1].id
+  expect((await command('прими', binding)).ok).toBe(false)
+  expect(calls).toHaveLength(0)
+})
+
+it('rejects a feed command if a smart notification appeared while waiting for Go', async () => {
+  const binding = captureYandexBinding(state),
+    originalFetch = fetch
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit) => {
+      const response = await originalFetch(url, init)
+      if (init.method === 'POST' && url.endsWith('/offers')) {
+        state.modalId = state.orders[1].id
+        state.modalUntil = state.time + 30
+      }
+      return response
+    }),
+  )
+  expect((await command('Дима, прими первый заказ', binding)).ok).toBe(false)
+  expect(state.activeId).toBeUndefined()
+  expect(calls.some((call) => call.url.endsWith('/commands'))).toBe(false)
+})
+
+it.each(['pickup', 'trip'] as const)('blocks order actions during %s', async (phase) => {
+  state.activeId = state.orders[0].id
+  state.orders[0].status = 'accepted'
+  state.phase = phase
+  expect(yandexVoiceContext(state)).toMatchObject({
+    screen_mode: phase,
+    active_order_id: null,
+    order_actions_enabled: false,
+    allowed_commands: ['STOP'],
+  })
+  expect((await command('Дима, прими второй заказ')).ok).toBe(false)
+  expect(calls).toHaveLength(0)
+})

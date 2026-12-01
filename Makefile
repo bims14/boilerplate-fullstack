@@ -71,9 +71,12 @@ logs: ## Tail logs
 clean: ## Stop everything and delete volumes
 	$(COMPOSE) $(ALL) --profile infra down -v
 
-.PHONY: sandbox
+.PHONY: sandbox lab
 sandbox: ## Run the CSV sandbox API without Postgres or Redis (frontend: npm run dev)
 	cd backend && HTTP_ADDR="$${HTTP_ADDR:-127.0.0.1:18080}" go run ./cmd/sandbox
+
+lab: ## Run Drivee Lab locally (Vite :5173, CSV API :18080)
+	bash scripts/run-lab.sh
 
 DEPLOY_HOST ?= ubuntuuser@195.208.93.38
 DEPLOY_PATH ?= /home/ubuntuuser/boilerplate-fullstack

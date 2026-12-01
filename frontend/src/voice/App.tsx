@@ -18,6 +18,8 @@ import {
   estimate,
   visibleOrders,
   loadBidTiming,
+  loadPricingPreferences,
+  pricingPreferencesKey,
   rankedOrders,
   type PhoneAction,
 } from './model'
@@ -30,8 +32,11 @@ import { useWakeWord, type FeedBinding } from './useWakeWord'
 import { useSmartListening } from './useSmartListening'
 import { DuplexVoice, type DuplexPhase, type VoiceDecision } from './DuplexVoice'
 import { useSpeech } from './useSpeech'
+import { useYandexVoice } from './useYandexVoice'
+import { captureYandexBinding, executeYandexCommand, yandexVoiceContext } from './yandexCommands'
 import { canAnnounce, describeSmartOrder, loadSpeechSettings, parseFastCommand } from './speech'
 import { VoiceSettings } from './Settings'
+import { marketReplay } from './marketReplay.generated'
 import type { CommandIntent } from '../sandbox/engine'
 import './voice.css'
 import './phone.css'
@@ -45,7 +50,7 @@ export function VoiceTestPage({
 }) {
   const [state, reduce] = useReducer(phoneReducer, undefined, () => {
       const s = initialPhone()
-      Object.assign(s.settings, loadBidTiming())
+      Object.assign(s.settings, loadBidTiming(), loadPricingPreferences())
       return s
     }),
     [text, setText] = useState(''),
@@ -60,11 +65,22 @@ export function VoiceTestPage({
     [timings, setTimings] = useState<number[]>([]),
     [duplexPhase, setDuplexPhase] = useState<DuplexPhase>('idle')
   const browserRecognition = useRecognition()
+  const yandexMode = speechSettings.engine === 'yandex'
   const feedRecognition = useVADRecognition(speechSettings, (details) =>
     dispatch({ type: 'diagnostic', text: 'Endpoint Detection в ленте.', details }),
   )
-  const recognition = speechSettings.wakeWordEnabled ? feedRecognition : browserRecognition
-  const speech = useSpeech(),
+  const recognition = !yandexMode && speechSettings.wakeWordEnabled ? feedRecognition : browserRecognition
+  const routerSpeech = useSpeech()
+  const yandex = useYandexVoice({
+    enabled:
+      yandexMode && speechSettings.enabled && speechSettings.voiceControl && !settingsPage && !logsPage,
+    context: JSON.stringify(yandexVoiceContext(state)),
+    getBinding: () => captureYandexBinding(currentState.current),
+    onCommand: (text, binding, signal) =>
+      executeYandexCommand(text, binding, signal, () => currentState.current, reduce),
+    onDiagnostic: (text, details) => dispatch({ type: 'diagnostic', text, details }),
+  })
+  const speech = yandexMode ? yandex.speech : routerSpeech,
     request = useRef<AbortController | null>(null),
     pendingTiming = useRef<number | null>(null)
   const spoken = useRef(new Set<string>()),
@@ -98,6 +114,14 @@ export function VoiceTestPage({
       /* private storage */
     }
   }, [state.settings.bidDelayMin, state.settings.bidDelayMax])
+  const { costPerKm, commission } = state.settings
+  useEffect(() => {
+    try {
+      localStorage.setItem(pricingPreferencesKey, JSON.stringify({ costPerKm, commission }))
+    } catch {
+      /* private storage */
+    }
+  }, [costPerKm, commission])
   const current = pendingBid ?? visibleOrders(state).find((o) => o.id === (state.modalId ?? state.focusId))
   const speechFunctions = useRef(speech),
     recognitionFunctions = useRef(recognition)
@@ -128,6 +152,7 @@ export function VoiceTestPage({
     committedGeneration.current = state.generation
   }, [state.generation])
   const smartWindow =
+    !yandexMode &&
     !settingsPage &&
     !logsPage &&
     speechSettings.enabled &&
@@ -243,15 +268,22 @@ export function VoiceTestPage({
   useEffect(() => {
     if (!state.running) return
     const timer = setInterval(
-      () => dispatch({ type: 'tick', holdOffer: smartWindow && smartPhase !== 'listening' }),
+      () =>
+        dispatch({
+          type: 'tick',
+          holdOffer:
+            (smartWindow && smartPhase !== 'listening') ||
+            (yandexMode && (yandex.processing || speech.speaking)),
+        }),
       1000,
     )
     return () => clearInterval(timer)
-  }, [state.running, smartWindow, smartPhase, dispatch])
+  }, [state.running, smartWindow, smartPhase, dispatch, yandexMode, yandex.processing, speech.speaking])
   // Cancel both playing and still-loading speech whenever the displayed offer changes.
   const displayedOffer = `${state.generation}:${settingsPage ? 'settings' : logsPage ? 'logs' : (state.modalId ?? 'none')}`
   useLayoutEffect(() => () => speechFunctions.current.stop(), [displayedOffer])
   const wakeEnabled =
+    !yandexMode &&
     speechSettings.enabled &&
     speechSettings.voiceControl &&
     speechSettings.wakeWordEnabled &&
@@ -324,7 +356,7 @@ export function VoiceTestPage({
   const settingsKey = JSON.stringify(speechSettings)
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (!speechSettings.enabled || speechSettings.provider !== 'routerai') return
+      if (yandexMode || !speechSettings.enabled || speechSettings.provider !== 'routerai') return
       const sample = initialPhone()
       const future = phoneReducer(sample, { type: 'inject', kind: 'great' })
       void speechFunctions.current.prewarm(
@@ -346,7 +378,7 @@ export function VoiceTestPage({
       speechFunctions.current.cancelPrewarm()
     }
     // Settings are serialized so tick updates do not regenerate paid audio.
-  }, [settingsKey, speechSettings])
+  }, [settingsKey, speechSettings, yandexMode])
   useEffect(() => {
     if (lastGeneration.current !== state.generation) {
       spoken.current.clear()
@@ -354,7 +386,12 @@ export function VoiceTestPage({
       recognitionFunctions.current.stop()
       speechFunctions.current.stop()
     }
-    if (settingsPage || logsPage || !speechSettings.enabled) {
+    if (
+      settingsPage ||
+      logsPage ||
+      !speechSettings.enabled ||
+      (yandexMode && yandex.status !== 'listening')
+    ) {
       recognitionFunctions.current.stop()
       speechFunctions.current.stop()
       return
@@ -369,9 +406,23 @@ export function VoiceTestPage({
       return
     }
     if (wakeEnabled && (wakeStage === 'speaking' || wakeStage === 'processing')) return
+    const latest = yandexMode ? state.logs.find((log) => log.kind !== 'diagnostic') : state.logs[0]
+    // Command confirmations come from the committed reducer log, never from a
+    // model's unverified success claim. Prefer them to a changed offer modal.
+    if (yandexMode) {
+      const result = state.logs.find((log) => log.kind !== 'diagnostic')
+      if (result?.kind === 'assistant') {
+        const key = `${state.generation}:${result.id}`
+        if (!spoken.current.has(key)) {
+          spoken.current.add(key)
+          if (speechSettings.results) void speechFunctions.current.speak(result.text, speechSettings)
+        }
+        return
+      }
+    }
     // Speak only the smart offer currently shown, once per order. New feed arrivals
     // must not interrupt it or create a backlog that plays after the dialog closes.
-    if (state.modalId) {
+    if (state.modalId && latest?.details?.intent !== 'suggest') {
       if (state.modalUntil === undefined) return
       const key = `offer:${state.generation}:${state.modalId}:${current?.bidAttempt ?? 0}`
       if (spoken.current.has(key)) return
@@ -387,7 +438,6 @@ export function VoiceTestPage({
         )
       return
     }
-    const latest = state.logs[0]
     if (!latest) return
     const key = `${state.generation}:${latest.id}`
     if (spoken.current.has(key)) return
@@ -414,6 +464,8 @@ export function VoiceTestPage({
     wakeStage,
     settingsPage,
     logsPage,
+    yandexMode,
+    yandex.status,
   ])
   useEffect(() => {
     if (speech.latency !== null && speech.latency !== undefined)
@@ -485,6 +537,12 @@ export function VoiceTestPage({
     }
   }
   function startListening() {
+    if (yandexMode) {
+      recognition.stop()
+      if (yandex.status === 'idle') void yandex.connect()
+      else yandex.disconnect()
+      return
+    }
     if (wakeEnabled && !smartWindow) {
       setSpeechSettings({ ...speechSettings, wakeWordEnabled: false })
       recognition.stop()
@@ -502,23 +560,26 @@ export function VoiceTestPage({
     const context = binding()
     recognition.start((command) => void submit(command, context))
   }
-  function reset() {
+  function reset(historical?: boolean) {
+    yandex.disconnect()
     recognition.stop()
     speech.stop()
     request.current?.abort()
     pendingTiming.current = null
     setBusy(false)
     setTimings([])
-    dispatch({ type: 'reset' })
+    dispatch(historical === undefined ? { type: 'reset' } : { type: 'source', historical })
   }
+  const historicalFrame = state.historyFrame === undefined ? undefined : marketReplay[state.historyFrame]
   const previewOrder =
     state.orders.find((o) => estimate(o, state.settings).tier === 'great') ??
     state.orders[1] ??
     state.orders[0]
+  const fallbackOrder = previewOrder ?? initialPhone().orders[0]
   const preview = describeSmartOrder(
-    previewOrder,
+    fallbackOrder,
     speechSettings,
-    previewOrder.pickupKm <= state.settings.nearbyKm,
+    fallbackOrder.pickupKm <= state.settings.nearbyKm,
   )
   const sortedTimings = [...timings].sort((a, b) => a - b),
     p95 = sortedTimings.length
@@ -614,32 +675,57 @@ export function VoiceTestPage({
             <h2>Сценарий теста</h2>
             <span>DEMO</span>
           </div>
+          <button
+            className="secondary"
+            disabled={Boolean(state.activeId || pendingBid)}
+            onClick={() => reset(!historicalFrame)}
+          >
+            {historicalFrame ? 'Вернуться к учебным заказам' : 'Открыть рыночную ленту'}
+          </button>
+          {historicalFrame && (
+            <p className="voice-hint">
+              Исторический снимок {historicalFrame.timestamp}, водитель в зоне {historicalFrame.driverZone}.
+              Ставки и поездки отрабатываются в демо.
+            </p>
+          )}
           <button className="voice-start primary" onClick={() => dispatch({ type: 'toggle' })}>
             {state.running ? <Pause size={16} /> : <Play size={16} />}{' '}
             {state.running ? 'Приостановить поток' : 'Запустить поток'}
           </button>
           <div className="voice-test-buttons">
-            <button className="secondary" onClick={() => dispatch({ type: 'inject', kind: 'next' })}>
-              <Plus size={15} />
-              Добавить заказ
-            </button>
-            <button
-              className="voice-great-button"
-              disabled={Boolean(state.activeId)}
-              onClick={() => dispatch({ type: 'inject', kind: 'great' })}
-            >
-              <Sparkles size={16} />
-              Очень выгодный заказ
-            </button>
-            <button
-              className="secondary"
-              disabled={Boolean(state.activeId)}
-              onClick={() => dispatch({ type: 'inject', kind: 'nearby' })}
-            >
-              <Plus size={15} />
-              Заказ рядом
-            </button>
-            <button className="voice-reset" onClick={reset}>
+            {historicalFrame ? (
+              <button
+                className="secondary"
+                disabled={Boolean(state.activeId || pendingBid) || state.historyFrame === marketReplay.length - 1}
+                onClick={() => dispatch({ type: 'next-market-frame' })}
+              >
+                Следующий снимок ленты
+              </button>
+            ) : (
+              <>
+                <button className="secondary" onClick={() => dispatch({ type: 'inject', kind: 'next' })}>
+                  <Plus size={15} />
+                  Добавить заказ
+                </button>
+                <button
+                  className="voice-great-button"
+                  disabled={Boolean(state.activeId)}
+                  onClick={() => dispatch({ type: 'inject', kind: 'great' })}
+                >
+                  <Sparkles size={16} />
+                  Очень выгодный заказ
+                </button>
+                <button
+                  className="secondary"
+                  disabled={Boolean(state.activeId)}
+                  onClick={() => dispatch({ type: 'inject', kind: 'nearby' })}
+                >
+                  <Plus size={15} />
+                  Заказ рядом
+                </button>
+              </>
+            )}
+            <button className="voice-reset" onClick={() => reset()}>
               <RotateCcw size={14} />
               Начать заново
             </button>
@@ -716,50 +802,61 @@ export function VoiceTestPage({
             <Mic size={18} />
           </div>
           <button
-            className={`voice-microphone ${recognition.status !== 'idle' || (smartWindow && speechSettings.bargeIn) ? 'listening' : ''}`}
+            className={`voice-microphone ${recognition.status !== 'idle' || (yandexMode && yandex.status !== 'idle') || (smartWindow && speechSettings.bargeIn) ? 'listening' : ''}`}
             disabled={
-              (!recognition.supported &&
+              (!yandexMode &&
+                !recognition.supported &&
                 !(speechSettings.listeningMode === 'smart' && speechSettings.bargeIn)) ||
               !speechSettings.enabled ||
               !speechSettings.voiceControl ||
               busy ||
-              (speechSettings.listeningMode === 'smart' && !smartWindow && !wakeEnabled)
+              (!yandexMode && speechSettings.listeningMode === 'smart' && !smartWindow && !wakeEnabled)
             }
             onClick={startListening}
           >
-            {recognition.status === 'idle' ? <Mic size={24} /> : <MicOff size={24} />}
+            {recognition.status === 'idle' && (!yandexMode || yandex.status === 'idle') ? (
+              <Mic size={24} />
+            ) : (
+              <MicOff size={24} />
+            )}
             <strong>
-              {smartWindow && speechSettings.bargeIn
-                ? duplexPhase === 'preparing'
-                  ? 'Подготавливаю микрофон…'
-                  : duplexPhase === 'transcribing'
-                    ? 'Распознаю команду…'
-                    : duplexPhase === 'simultaneous'
-                      ? 'Говорю и слушаю · «Дима, бери»'
-                      : 'Слушаю · нажмите, чтобы закрыть'
-                : wakeEnabled
-                  ? recognition.status === 'requesting'
-                    ? 'Разрешите микрофон для «дима»'
-                    : wakePhase === 'command'
-                      ? wakeLabel
-                      : wakePhase === 'error'
-                        ? 'Ошибка микрофона · выключить режим'
-                        : 'Слушаю «дима» · выключить'
-                  : speechSettings.listeningMode === 'smart' && !smartWindow
-                    ? 'Микрофон выключен · жду смарт-уведомление'
-                    : smartWindow && smartPhase === 'announcing'
-                      ? 'Озвучиваю смарт-уведомление…'
-                      : recognition.status === 'requesting'
-                        ? 'Разрешите микрофон'
-                        : recognition.status === 'listening'
-                          ? smartWindow
-                            ? smartPhase === 'simultaneous'
-                              ? 'Говорю и слушаю · можно сказать «бери»'
-                              : 'Слушаю заказ · нажмите, чтобы закрыть'
-                            : 'Слушаю… Нажмите, чтобы остановить'
-                          : smartWindow
-                            ? 'Смарт-уведомление · остановить'
-                            : 'Нажмите и говорите'}
+              {yandexMode
+                ? yandex.status === 'connecting'
+                  ? 'Подключаю Яндекс… · отменить'
+                  : yandex.status === 'listening'
+                    ? 'Дима · Яндекс подключён · отключить'
+                    : 'Подключить Диму · Яндекс'
+                : smartWindow && speechSettings.bargeIn
+                  ? duplexPhase === 'preparing'
+                    ? 'Подготавливаю микрофон…'
+                    : duplexPhase === 'transcribing'
+                      ? 'Распознаю команду…'
+                      : duplexPhase === 'simultaneous'
+                        ? 'Говорю и слушаю · «Дима, бери»'
+                        : 'Слушаю · нажмите, чтобы закрыть'
+                  : wakeEnabled
+                    ? recognition.status === 'requesting'
+                      ? 'Разрешите микрофон для «дима»'
+                      : wakePhase === 'command'
+                        ? wakeLabel
+                        : wakePhase === 'error'
+                          ? 'Ошибка микрофона · выключить режим'
+                          : 'Слушаю «дима» · выключить'
+                    : speechSettings.listeningMode === 'smart' && !smartWindow
+                      ? 'Микрофон выключен · жду смарт-уведомление'
+                      : smartWindow && smartPhase === 'announcing'
+                        ? 'Озвучиваю смарт-уведомление…'
+                        : recognition.status === 'requesting'
+                          ? 'Разрешите микрофон'
+                          : recognition.status === 'listening'
+                            ? smartWindow
+                              ? smartPhase === 'simultaneous'
+                                ? 'Говорю и слушаю · можно сказать «бери»'
+                                : 'Слушаю заказ · нажмите, чтобы закрыть'
+                              : 'Слушаю… Нажмите, чтобы остановить'
+                            : smartWindow
+                              ? 'Смарт-уведомление · остановить'
+                              : 'Нажмите и говорите'}
             </strong>
           </button>
           {wakeDraft && (

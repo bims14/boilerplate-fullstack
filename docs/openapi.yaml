@@ -27,6 +27,58 @@ tags:
   - { name: simulation }
 
 paths:
+  /api/v1/simulation/yandex:
+    get:
+      tags: [simulation]
+      summary: Yandex Realtime configuration status without credentials
+      security: []
+      responses:
+        '200':
+          description: Configuration presence; no paid API call is made
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [configured, model, prompt_configured]
+                properties:
+                  configured: {type: boolean}
+                  model: {type: string}
+                  prompt_configured: {type: boolean}
+  /api/v1/simulation/yandex/ticket:
+    post:
+      tags: [simulation]
+      summary: Create a single-use Yandex WebSocket capability
+      description: Requires Bearer authentication outside local/sandbox mode. Ticket expires in 30 seconds. Credentials remain on Go backend. Errors use the simulation error shape.
+      responses:
+        '201':
+          description: Single-use connection ticket
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket]
+                properties:
+                  ticket: {type: string}
+        '503': {description: Yandex API key or folder not configured}
+        '429': {description: Too many outstanding tickets}
+  /api/v1/simulation/yandex/realtime:
+    get:
+      tags: [simulation]
+      summary: Upgrade to a server-proxied Yandex Realtime WebSocket
+      security: []
+      description: Requires an allowed Origin and a single-use ticket. PCM16 LE mono 44100 Hz input/output. Session limited to 15 minutes, four simultaneous connections per server. Browser cannot replace server session instructions, tools or provider credentials. This endpoint serves the order simulation; persistent orders retain their existing API authority.
+      parameters:
+        - in: query
+          name: ticket
+          required: true
+          schema: {type: string}
+      responses:
+        '101': {description: WebSocket opened}
+        '401': {description: Invalid, expired or reused ticket}
+        '403': {description: Origin rejected}
+        '429': {description: Voice sessions occupied}
+        '502': {description: Yandex handshake failed}
+        '503': {description: Provider not configured}
   /api/v1/simulation/transcriptions:
     post:
       tags: [simulation]

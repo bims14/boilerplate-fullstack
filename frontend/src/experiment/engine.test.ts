@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { evaluateShift, spreadShifts } from './comparison'
 import {
   advanceExperiment,
   choices,
@@ -80,6 +81,49 @@ describe('one-driver paired experiment', () => {
     )
     expect(e.smart.metrics).toEqual(e.baseline.metrics)
     expect(e.smart.taken).toEqual(e.baseline.taken)
+    expect(e.firstDifference).toBeUndefined()
+  })
+  it('stops at the first differing proposal and also detects a filtered-out proposal', () => {
+    const stopped = labReducer(createExperiment(scenario, config), { type: 'firstDifference' }, scenario)
+    expect(stopped.time).toBe(15)
+    expect(stopped.running).toBe(false)
+    expect(stopped.firstDifference?.baseline?.orderId).toBe('cheap')
+    expect(stopped.firstDifference?.smart?.orderId).toBe('better')
+    const advanced = advanceExperiment(running(), scenario, scenario.duration)
+    expect(labReducer(advanced, { type: 'firstDifference' }, scenario)).toEqual(stopped)
+    const filtered = labReducer(
+      createExperiment(scenario, { ...config, minPrice: 1000 }),
+      { type: 'firstDifference' },
+      scenario,
+    )
+    expect(filtered.firstDifference?.smart).toBeUndefined()
+    expect(filtered.firstDifference?.smartAvailable).toBe(2)
+    expect(filtered.firstDifference?.smartRanked).toBe(0)
+  })
+  it('applies changed decision intervals and order age limits to both strategies', () => {
+    const slower = { ...config, decisionInterval: 30, orderLifetime: 40 }
+    const stopped = labReducer(createExperiment(scenario, slower), { type: 'firstDifference' }, scenario)
+    expect(stopped.time).toBe(30)
+    const expired = advanceExperiment(
+      { ...createExperiment(scenario, { ...slower, orderLifetime: 15 }), running: true },
+      scenario,
+      30,
+    )
+    expect(expired.baseline.events).toEqual([])
+    expect(expired.smart.events).toEqual([])
+  })
+  it('samples distinct catalog shifts and averages reproducible paired trials', () => {
+    const catalog = Array.from({ length: 15 }, (_, i) => ({
+      ...scenario.shift,
+      id: String(i),
+      start: `2025-12-${String(i + 1).padStart(2, '0')} 00:00:00`,
+    })).reverse()
+    expect(spreadShifts(catalog).map(({ id }) => id)).toEqual(['1', '4', '7', '10', '13'])
+    const reference = advanceExperiment(running(), scenario, scenario.duration)
+    const trial = evaluateShift({ scenario, config, repeats: 1 })
+    expect(trial.baseline).toBe(net(reference.baseline.metrics, config, scenario.duration))
+    expect(trial.smart).toBe(net(reference.smart.metrics, config, scenario.duration))
+    expect(trial.differences).toEqual([trial.smart - trial.baseline])
   })
   it('changes choice, not the market or winning rules', () => {
     const e = advanceExperiment(running(), scenario, 15)

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   estimate,
+  assessFare,
   initialPhone,
   phoneReducer,
   visibleOrders,
@@ -8,6 +9,52 @@ import {
   sampleBidDelay,
 } from './model'
 import { describeOrder, describeSmartOrder, parseFastCommand, speechDefaults } from './speech'
+
+it('uses the market range for bidding and current costs and alternatives for the decision', () => {
+  const state = initialPhone(0, true)
+  const order = state.orders[0]
+  const fare = assessFare(order, state)
+  expect(fare.range).toEqual({ low: 208, typical: 250, high: 260 })
+  expect(fare.suggested).toBe(210)
+  expect(fare.alternative?.rate).toBeGreaterThan(fare.current.rate)
+  expect(assessFare({ ...order, price: 230 }, state).suggested).toBeUndefined()
+  expect(assessFare({ ...order, market: null }, state).suggested).toBeUndefined()
+
+  const updated = phoneReducer(state, { type: 'settings', settings: { commission: 0.1, costPerKm: 20 } })
+  const afterCosts = assessFare(order, updated)
+  expect(afterCosts.suggested).toBe(210)
+  expect(afterCosts.current.profit).toBeLessThan(fare.current.profit)
+})
+
+it('refreshes current offers and does not restore a skipped order in later snapshots', () => {
+  const state = initialPhone(0, true)
+  const first = visibleOrders(state)
+  const next = phoneReducer(state, { type: 'next-market-frame' })
+  const following = visibleOrders(next)
+  expect(next.historyFrame).toBe(1)
+  expect(following.map((o) => o.id)).not.toEqual(first.map((o) => o.id))
+  const repeated = first.find((o) => following.some((other) => other.id === o.id))!
+  const skipped = phoneReducer(state, { type: 'skip', id: repeated.id })
+  const refreshed = phoneReducer(skipped, { type: 'next-market-frame' })
+  expect(visibleOrders(refreshed).some((o) => o.id === repeated.id)).toBe(false)
+})
+
+it('answers a fare question without submitting a bid', () => {
+  const initial = initialPhone(0, true)
+  const order = initial.orders[0]
+  const text = 'сколько стоит заказ'
+  const next = phoneReducer(initial, {
+    type: 'command',
+    text,
+    orderId: order.id,
+    generation: initial.generation,
+    intent: parseFastCommand(text),
+  })
+  expect(next.logs[0].text).toContain('Ориентир встречной цены 210 ₽')
+  expect(next.orders[0].status).toBe('feed')
+  expect(next.orders[0].bid).toBeUndefined()
+})
+
 describe('phone order simulator', () => {
   it('highlights a profitable order and automatically opens only exceptional offers', () => {
     const s = initialPhone()
