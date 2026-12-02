@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { initialPhone, phoneReducer, type PhoneAction } from './model'
+import { initialPhone, phoneReducer, visibleOrders, type PhoneAction } from './model'
 import { captureYandexBinding, executeYandexCommand, yandexVoiceContext } from './yandexCommands'
 
 let state = initialPhone()
@@ -52,6 +52,20 @@ it('requires Дима in the idle feed and rejects ambiguous/negated speech', as
   }
   expect(calls).toHaveLength(0)
   expect(state.activeId).toBeUndefined()
+})
+
+it.each([
+  'Дима, подача до одного километра',
+  'Дима, подача не больше 1 км',
+  'Дима, подача 1',
+  'Дима, максимальная подача 1000 метров',
+])('applies pickup filtering to the feed through Yandex: %s', async (text) => {
+  expect((await command(text)).ok).toBe(true)
+  expect(state.settings.maxPickup).toBe(1)
+  expect(visibleOrders(state).map((o) => o.id)).toEqual([state.orders[1].id])
+  expect(visibleOrders(state).every((o) => o.pickupKm <= 1)).toBe(true)
+  expect(state.activeId).toBeUndefined()
+  expect(calls).toHaveLength(0)
 })
 
 it('binds an ordinal to its captured order and verifies mutations through Go', async () => {

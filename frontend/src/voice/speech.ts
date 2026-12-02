@@ -125,6 +125,8 @@ const numbers: Record<string, number> = {
   ноль: 0,
   один: 1,
   одну: 1,
+  одного: 1,
+  одной: 1,
   два: 2,
   две: 2,
   двух: 2,
@@ -135,10 +137,15 @@ const numbers: Record<string, number> = {
   пять: 5,
   пяти: 5,
   шесть: 6,
+  шести: 6,
   семь: 7,
+  семи: 7,
   восемь: 8,
+  восьми: 8,
   девять: 9,
+  девяти: 9,
   десять: 10,
+  десяти: 10,
   одиннадцать: 11,
   двенадцать: 12,
   тринадцать: 13,
@@ -368,13 +375,19 @@ export function parseFastCommand(text: string): PhoneCommandIntent {
     result.kind = 'filter'
     result.price = Number(min[2])
   }
-  const pickup = t.match(
-    /(до|не дальше|максимум) ([0-9]+([.,][0-9]+)?) (км|километр[а-я]*|метр[а-я]*|м)($| )/,
-  )
+  const pickup =
+    t.match(
+      /(до|не дальше|максимум|не более|не больше) ([0-9]+([.,][0-9]+)?) (км|километр[а-я]*|метр[а-я]*|м)($| )/,
+    ) ??
+    t.match(
+      /(?:^| )(подача|максимальная подача|радиус подачи)(?: до| не более| не больше| максимум)? ([0-9]+([.,][0-9]+)?)(?: (км|километр[а-я]*|метр[а-я]*|м))?(?=$| и )/,
+    )
   if (pickup && Number(pickup[2].replace(',', '.')) === 0) settings.maxPickup = 0
   if (pickup) {
     result.kind = 'filter'
-    result.pickup_m = Math.trunc(Number(pickup[2].replace(',', '.')) * (pickup[4].startsWith('к') ? 1000 : 1))
+    result.pickup_m = Math.trunc(
+      Number(pickup[2].replace(',', '.')) * (!pickup[4] || pickup[4].startsWith('к') ? 1000 : 1),
+    )
   }
   return Object.keys(settings).length
     ? {

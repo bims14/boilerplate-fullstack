@@ -24,6 +24,7 @@ export class YandexAudioPlayer {
   private held: Float32Array[] = []
   private paused = false
   private tail = 0
+  private startTimers = new Set<ReturnType<typeof setTimeout>>()
   constructor(private context: AudioContext) {}
 
   get remaining() {
@@ -33,7 +34,7 @@ export class YandexAudioPlayer {
     )
   }
 
-  append(samples: Float32Array) {
+  append(samples: Float32Array, onAudibleStart?: (performanceTime: number) => void) {
     if (!samples.length) return
     if (this.remaining + samples.length / yandexSampleRate > 90)
       throw new Error('Переполнен буфер озвучки Яндекса')
@@ -55,9 +56,37 @@ export class YandexAudioPlayer {
     }
     source.start(start)
     this.tail = start + buffer.duration
+    const soundOffset = samples.findIndex((value) => Math.abs(value) > 0.0001)
+    if (onAudibleStart && soundOffset >= 0) {
+      const audibleTime = start + soundOffset / yandexSampleRate
+      const timestamp = this.context.getOutputTimestamp?.()
+      const performanceTime =
+        timestamp &&
+        typeof timestamp.performanceTime === 'number' &&
+        timestamp.performanceTime > 0 &&
+        typeof timestamp.contextTime === 'number'
+          ? timestamp.performanceTime + (audibleTime - timestamp.contextTime) * 1000
+          : performance.now() +
+            (audibleTime -
+              this.context.currentTime +
+              (this.context.baseLatency || 0) +
+              (this.context.outputLatency || 0)) *
+              1000
+      const timer = setTimeout(
+        () => {
+          this.startTimers.delete(timer)
+          if (this.context.state === 'suspended' || this.context.state === 'closed') return
+          onAudibleStart(performanceTime)
+        },
+        Math.max(0, performanceTime - performance.now()),
+      )
+      this.startTimers.add(timer)
+    }
   }
 
   pause() {
+    this.startTimers.forEach(clearTimeout)
+    this.startTimers.clear()
     if (this.paused) return
     this.paused = true
     const now = this.context.currentTime

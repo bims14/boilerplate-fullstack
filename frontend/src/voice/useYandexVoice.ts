@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { normalizeSpeechEcho, type SpeechSettings } from './speech'
 import { decodePCM, pcmBase64, YandexAudioPlayer, yandexSampleRate } from './yandexAudio'
 import type { YandexBinding, YandexCommandResult } from './yandexCommands'
+import { startLocalSpeechClock, type SpeechEndpoint } from './localSpeechClock'
 
 const base = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 interface Options {
@@ -10,12 +11,31 @@ interface Options {
   getBinding: () => YandexBinding
   onCommand: (text: string, binding: YandexBinding, signal: AbortSignal) => Promise<YandexCommandResult>
   onDiagnostic: (text: string, details: Record<string, unknown>) => void
+  isOfferCurrent?: (offer: YandexOffer) => boolean
+}
+export interface YandexOffer {
+  orderId: string
+  generation: number
+  revision: number
+  profitable: boolean
+}
+interface Announcement {
+  text: string
+  turn?: Turn
+  offer?: YandexOffer
 }
 interface Turn {
   id: string
   binding: YandexBinding
   controller: AbortController
   stoppedAt: number
+  speechEndedAt?: number
+  localSpeech?: SpeechEndpoint
+  measured?: boolean
+  replyAssigned?: boolean
+  expectsResponse?: boolean
+  expectationLogged?: boolean
+  missingLogged?: boolean
   result?: Promise<YandexCommandResult>
   responseDone: boolean
   timeout?: ReturnType<typeof setTimeout>
@@ -42,7 +62,12 @@ interface YandexSession {
   waitingResponse: boolean
   outputEpoch: number
   manualEpoch: number
-  pendingSay?: string
+  pendingSay?: Announcement
+  announcement?: Announcement
+  localClock?: Awaited<ReturnType<typeof startLocalSpeechClock>>
+  vadSilenceMs?: number
+  sessionId: string
+  staleOffers: Set<string>
   narration: string
   narrationAt: number
   narrationComplete: boolean
@@ -64,7 +89,14 @@ export function useYandexVoice(options: Options) {
   const [latency, setLatency] = useState<number | null>(null)
   const session = useRef<YandexSession | null>(null)
   const log = (text: string, details: Record<string, unknown> = {}) =>
-    latest.current.onDiagnostic(text, { provider: 'yandex', ...details })
+    latest.current.onDiagnostic(text, {
+      provider: 'yandex',
+      measurement_version: 2,
+      client_perf_ms: Math.round(performance.now()),
+      captured_at: new Date().toISOString(),
+      session_id: session.current?.sessionId,
+      ...details,
+    })
   function send(event: object) {
     const s = session.current
     if (s?.ws?.readyState === WebSocket.OPEN) s.ws.send(JSON.stringify(event))
@@ -100,6 +132,7 @@ export function useYandexVoice(options: Options) {
       s.turn?.controller.abort()
       clearTimeout(s.handshakeTimeout)
       clearTimeout(s.turn?.timeout)
+      void s.localClock?.destroy().catch(() => {})
       s.ws?.close()
       s.player.clear()
       s.capture?.disconnect()
@@ -118,24 +151,34 @@ export function useYandexVoice(options: Options) {
     disconnect()
     setError(message)
   }
-  function announce(text: string) {
+  function announce(text: string, meta: Omit<Announcement, 'text'> = {}) {
     const s = session.current
     if (!s || !s.ready || s.userSpeaking || !text) return
+    if (meta.turn && !meta.turn.expectationLogged) {
+      meta.turn.expectationLogged = true
+      log('Яндекс: ожидается озвучка ответа на команду.', { item_id: meta.turn.id, expects_response: true })
+    }
+    if (meta.offer && latest.current.isOfferCurrent?.(meta.offer) === false) {
+      log('Устаревшее объявление отменено до воспроизведения.', { order_id: meta.offer.orderId })
+      return
+    }
     if (s.response || s.waitingResponse || (s.turn && !s.turn.responseDone)) {
       s.outputEpoch++
-      s.pendingSay = text
+      s.pendingSay = { text, ...meta }
       cancelResponse()
       s.responses.clear()
       clearAudio()
       return
     }
     s.narration = text
+    s.announcement = { text, ...meta }
     s.narrationAt = performance.now()
     s.narrationComplete = false
     s.requestedAt = performance.now()
     s.firstAudio = true
     s.waitingResponse = true
     s.manualEpoch = s.outputEpoch
+    log('Яндекс: запрос озвучки отправлен.', { item_id: meta.turn?.id, order_id: meta.offer?.orderId })
     send({ type: 'app.announcement', text })
     send({ type: 'response.create' })
   }
@@ -166,6 +209,8 @@ export function useYandexVoice(options: Options) {
       requestedAt: 0,
       firstAudio: true,
       cancelling: false,
+      sessionId: crypto.randomUUID(),
+      staleOffers: new Set(),
     }
     session.current = s
     const live = () => session.current === s && !s.controller.signal.aborted
@@ -200,6 +245,20 @@ export function useYandexVoice(options: Options) {
       s.stream = media
       await context.audioWorklet.addModule('/audio/yandex-pcm.worklet.js')
       if (!live()) return
+      try {
+        const clock = await startLocalSpeechClock(context, media)
+        if (!live()) {
+          await clock.destroy()
+          return
+        }
+        s.localClock = clock
+        log('Локальные аудиочасы VAD готовы для real_ts.', { local_vad_ready: true })
+      } catch {
+        if (!live()) return
+        log('Локальный VAD недоступен: real_ts не измеряется; голосовой режим работает.', {
+          local_vad_ready: false,
+        })
+      }
       const url = new URL(base + '/api/v1/simulation/yandex/realtime', window.location.href)
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
       url.searchParams.set('ticket', ticket.ticket)
@@ -232,6 +291,8 @@ export function useYandexVoice(options: Options) {
           const message = JSON.parse(String(event.data))
           switch (message.type) {
             case 'session.updated':
+              if (Number.isFinite(message.vad_silence_ms) && message.vad_silence_ms >= 0)
+                s.vadSilenceMs = message.vad_silence_ms
               if (!s.ready) {
                 clearTimeout(timeout)
                 s.ready = true
@@ -250,6 +311,11 @@ export function useYandexVoice(options: Options) {
               setProcessing(true)
               s.pendingSay = undefined
               s.outputEpoch++
+              if (s.turn?.expectationLogged && !s.turn.measured)
+                log('Замер ответа прерван новой речью.', {
+                  item_id: s.turn.id,
+                  real_ts_missing_reason: 'response_interrupted',
+                })
               clearTimeout(s.turn?.timeout)
               s.turn?.controller.abort()
               s.turn = {
@@ -257,6 +323,7 @@ export function useYandexVoice(options: Options) {
                 binding: latest.current.getBinding(),
                 controller: new AbortController(),
                 stoppedAt: 0,
+                localSpeech: s.localClock?.claim(),
                 responseDone: false,
               }
               s.userSpeaking = true
@@ -275,6 +342,20 @@ export function useYandexVoice(options: Options) {
               const turn = s.turn
               if (turn && turn.id === message.item_id) {
                 turn.stoppedAt = performance.now()
+                const candidate = s.localClock?.claim()
+                if (candidate && (!turn.localSpeech || (!turn.localSpeech.valid && candidate.valid)))
+                  turn.localSpeech = candidate
+                const endpoint = turn.localSpeech
+                if (endpoint?.valid && endpoint.endedAt <= turn.stoppedAt)
+                  turn.speechEndedAt = endpoint.endedAt
+                log('Конец фразы: сверка локальных аудиочасов.', {
+                  item_id: turn.id,
+                  server_audio_end_ms: message.audio_end_ms,
+                  vad_silence_ms: s.vadSilenceMs,
+                  speech_end_perf_ms: turn.speechEndedAt ?? null,
+                  speech_stopped_received_perf_ms: turn.stoppedAt,
+                  endpoint_source: turn.speechEndedAt === undefined ? 'unavailable' : 'local_silero',
+                })
                 turn.timeout = setTimeout(() => {
                   if (live() && s.turn === turn && !turn.result)
                     fail('Яндекс не прислал транскрипцию за 15 секунд. Подключитесь повторно.')
@@ -297,6 +378,7 @@ export function useYandexVoice(options: Options) {
               )
               const commandStart = performance.now()
               log('Яндекс: транскрибация завершена.', {
+                item_id: turn.id,
                 transcript: text,
                 stt_after_silence_ms: turn.stoppedAt ? Math.round(commandStart - turn.stoppedAt) : null,
                 echo,
@@ -312,20 +394,28 @@ export function useYandexVoice(options: Options) {
               void turn.result.then((result) => {
                 if (!live() || s.turn !== turn || turn.controller.signal.aborted) return
                 setProcessing(false)
+                turn.expectsResponse = Boolean(
+                  (result.ok && !result.silent) || result.repeat || result.clarification,
+                )
                 log('Яндекс: результат команды.', {
                   ...result,
                   command_ms: Math.round(performance.now() - commandStart),
+                  command_response_ms:
+                    result.ok && turn.stoppedAt ? Math.round(performance.now() - turn.stoppedAt) : null,
                   item_id: turn.id,
+                  session_id: s.sessionId,
+                  response_intended: turn.expectsResponse,
                 })
                 if (result.ok) {
                   s.player.clear()
                   if (result.repeat) {
-                    s.pendingSay = s.narration
+                    turn.replyAssigned = true
+                    s.pendingSay = { text: s.narration, turn }
                     if (s.response) cancelResponse()
                     else {
-                      const text = s.pendingSay
+                      const next = s.pendingSay
                       s.pendingSay = undefined
-                      announce(text)
+                      announce(next.text, next)
                     }
                   }
                 } else {
@@ -333,8 +423,9 @@ export function useYandexVoice(options: Options) {
                   cancelResponse()
                   s.responses.clear()
                   if (result.clarification) {
+                    turn.replyAssigned = true
                     s.player.clear()
-                    announce(result.message)
+                    announce(result.message, { turn })
                   } else if (s.narration && !s.narrationComplete) {
                     s.player.clear()
                     announce(s.narration)
@@ -367,14 +458,89 @@ export function useYandexVoice(options: Options) {
               // Only explicit application announcements may play. Autonomous
               // model replies cannot invent successful order actions.
               if (turn) break
+              const announcement = s.announcement
+              if (announcement?.offer && latest.current.isOfferCurrent?.(announcement.offer) === false) {
+                stop()
+                log('Устаревший аудиоответ заказа отклонён.', { order_id: announcement.offer.orderId })
+                break
+              }
               const samples = decodePCM(message.delta)
-              s.player.append(samples)
+              const epoch = s.outputEpoch
+              s.player.append(samples, (audibleAt) => {
+                if (!live() || epoch !== s.outputEpoch) return
+                const offer = announcement?.offer
+                if (offer && latest.current.isOfferCurrent?.(offer) === false) {
+                  const key = `${offer.generation}:${offer.orderId}`
+                  if (offer.profitable && !s.staleOffers.has(key)) {
+                    s.staleOffers.add(key)
+                    log('Обнаружена озвучка устаревшего выгодного заказа.', {
+                      stale_offer_started: true,
+                      offer_key: key,
+                      order_id: offer.orderId,
+                      session_id: s.sessionId,
+                    })
+                  }
+                  stop()
+                  return
+                }
+                const command = announcement?.turn
+                // Local VAD confirmation may finish just after the server's
+                // endpoint event. Only accept frames preceding that endpoint.
+                if (
+                  command?.speechEndedAt === undefined &&
+                  command?.localSpeech?.valid &&
+                  command.localSpeech.endedAt <= command.stoppedAt
+                )
+                  command.speechEndedAt = command.localSpeech.endedAt
+                if (
+                  command &&
+                  !command.measured &&
+                  command.speechEndedAt === undefined &&
+                  !command.missingLogged
+                ) {
+                  command.missingLogged = true
+                  const reason = !s.localClock
+                    ? 'local_vad_unavailable'
+                    : !command.localSpeech
+                      ? 'local_segment_missing'
+                      : !command.localSpeech.valid
+                        ? 'local_segment_unconfirmed'
+                        : 'endpoint_after_server_stop'
+                  log('Ответ воспроизводится без надёжной отметки конца речи.', {
+                    item_id: command.id,
+                    real_ts_missing_reason: reason,
+                  })
+                }
+                if (
+                  command &&
+                  !command.measured &&
+                  !command.controller.signal.aborted &&
+                  command.speechEndedAt !== undefined
+                ) {
+                  const elapsed = audibleAt - command.speechEndedAt
+                  if (elapsed < 0) return
+                  command.measured = true
+                  log('Яндекс: начало воспроизведения ответа на команду.', {
+                    real_ts: Math.round(elapsed) / 1000,
+                    response_latency_ms: Math.round(elapsed),
+                    item_id: command.id,
+                    session_id: s.sessionId,
+                    measurement_source: 'local_silero_to_browser_output',
+                    speech_end_perf_ms: command.speechEndedAt,
+                    playback_start_perf_ms: audibleAt,
+                  })
+                }
+              })
               setSpeaking(true)
               if (s.firstAudio) {
                 s.firstAudio = false
                 const ms = Math.round(performance.now() - s.requestedAt)
                 setLatency(ms)
-                log('Яндекс: первый аудиофрагмент.', { tts_first_chunk_ms: ms })
+                log('Яндекс: первый аудиофрагмент.', {
+                  tts_first_chunk_ms: ms,
+                  response_id: message.response_id,
+                  item_id: announcement?.turn?.id,
+                })
               }
               break
             }
@@ -431,9 +597,9 @@ export function useYandexVoice(options: Options) {
               }
               s.responses.delete(id)
               if (s.pendingSay && !s.userSpeaking && !s.response && (!s.turn || s.turn.responseDone)) {
-                const text = s.pendingSay
+                const next = s.pendingSay
                 s.pendingSay = undefined
-                announce(text)
+                announce(next.text, next)
               }
               break
             }
@@ -449,9 +615,9 @@ export function useYandexVoice(options: Options) {
                   s.responseTurn = undefined
                   s.cancelling = false
                   if (s.pendingSay && !s.userSpeaking && (!s.turn || s.turn.responseDone)) {
-                    const text = s.pendingSay
+                    const next = s.pendingSay
                     s.pendingSay = undefined
-                    announce(text)
+                    announce(next.text, next)
                   }
                 }
                 log('Яндекс: ответ уже завершён; повторная отмена не требуется.', {
@@ -504,6 +670,7 @@ export function useYandexVoice(options: Options) {
     processing,
     connect,
     disconnect,
+    speakOffer: (text: string, offer: YandexOffer) => announce(text, { offer }),
     speech: {
       error,
       speaking,
@@ -517,7 +684,16 @@ export function useYandexVoice(options: Options) {
         }
         s.completion?.()
         s.completion = onFinished
-        announce(text)
+        // A reducer commit can start playback before onCommand's promise
+        // continuation runs. Bind the pending command too, not only its result.
+        const turn =
+          s.turn &&
+          !s.turn.replyAssigned &&
+          (s.turn.expectsResponse === true || (s.turn.expectsResponse === undefined && s.turn.result))
+            ? s.turn
+            : undefined
+        if (turn) turn.replyAssigned = true
+        announce(text, { turn })
       },
       stop,
       pause: () => {

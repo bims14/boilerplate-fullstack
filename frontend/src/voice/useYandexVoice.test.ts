@@ -2,6 +2,15 @@ import { act, renderHook } from '@testing-library/react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { useYandexVoice } from './useYandexVoice'
 import type { YandexBinding, YandexCommandResult } from './yandexCommands'
+import type { SpeechEndpoint } from './localSpeechClock'
+
+const local = vi.hoisted(() => ({
+  endpoint: undefined as SpeechEndpoint | undefined,
+  destroy: vi.fn(async () => {}),
+}))
+vi.mock('./localSpeechClock', () => ({
+  startLocalSpeechClock: vi.fn(async () => ({ claim: () => local.endpoint, destroy: local.destroy })),
+}))
 
 const sources: { start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }[] = []
 const trackStop = vi.fn()
@@ -85,6 +94,8 @@ const options = () => ({
   onDiagnostic: vi.fn(),
 })
 beforeEach(() => {
+  local.endpoint = undefined
+  local.destroy.mockClear()
   vi.useFakeTimers()
   sources.length = 0
   trackStop.mockClear()
@@ -256,6 +267,153 @@ it('reports missing credentials before requesting microphone access', async () =
   expect(result.current.status).toBe('idle')
   expect(result.current.speech.error).toContain('YANDEX_CLOUD_API_KEY')
   expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled()
+  unmount()
+})
+
+it('logs real_ts from the local speech endpoint to output, ignoring provider buffer offsets', async () => {
+  const { result, ws, opts, unmount } = await connected()
+  act(() => ws.event({ type: 'session.updated', vad_silence_ms: 700 }))
+  // Continuous 46 ms input chunks establish the provider's audio timeline.
+  act(() => {
+    for (let i = 0; i < 32; i++) {
+      vi.advanceTimersByTime(47)
+      WorkletMock.current.port.onmessage?.({ data: new ArrayBuffer(4096) })
+    }
+    local.endpoint = { id: 1, endedAt: performance.now() - 700, valid: true }
+    ws.event({ type: 'input_audio_buffer.speech_started', item_id: 'speed1' })
+    ws.event({ type: 'input_audio_buffer.speech_stopped', item_id: 'speed1', audio_end_ms: 200 })
+  })
+  await act(async () =>
+    ws.event({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'speed1',
+      transcript: 'прими',
+    }),
+  )
+  act(() => {
+    ws.event({ type: 'response.created', response: { id: 'auto-speed' } })
+    ws.event({ type: 'response.done', response: { id: 'auto-speed', status: 'completed' } })
+  })
+  await act(async () => result.current.speech.speak('Заказ принят.', {} as never))
+  act(() => {
+    ws.event({ type: 'response.created', response: { id: 'confirmed-speed' } })
+    ws.event({
+      type: 'response.output_audio.delta',
+      response_id: 'confirmed-speed',
+      delta: btoa(String.fromCharCode(0, 16, 0, 16)),
+    })
+  })
+  const measurements = () =>
+    opts.onDiagnostic.mock.calls.map((call) => call[1]).filter((d) => typeof d.real_ts === 'number')
+  expect(measurements()).toHaveLength(0)
+  act(() => vi.advanceTimersByTime(20))
+  expect(measurements()).toHaveLength(1)
+  expect(measurements()[0].real_ts).toBeGreaterThan(0.7)
+  expect(measurements()[0].item_id).toBe('speed1')
+  unmount()
+})
+
+it.each(['pending command', 'late VAD confirmation', 'replacement segment'])(
+  'measures output with %s',
+  async (scenario) => {
+    let resolveCommand!: (value: YandexCommandResult) => void
+    const opts = options()
+    opts.onCommand.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCommand = resolve
+        }),
+    )
+    const { result, ws, unmount } = await connected(opts)
+    act(() => vi.advanceTimersByTime(1000))
+    const endpoint = { id: 1, endedAt: performance.now() - 700, valid: scenario === 'pending command' }
+    local.endpoint = endpoint
+    act(() => {
+      ws.event({ type: 'input_audio_buffer.speech_started', item_id: 'race' })
+      if (scenario === 'replacement segment')
+        local.endpoint = { id: 2, endedAt: endpoint.endedAt, valid: true }
+      ws.event({ type: 'input_audio_buffer.speech_stopped', item_id: 'race' })
+      ws.event({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'race',
+        transcript: 'прими',
+      })
+    })
+    // React can commit the action and ask for speech while the handler's
+    // promise is still pending. The turn must already be attached here.
+    await act(async () => result.current.speech.speak('Заказ принят.', {} as never))
+    if (scenario === 'late VAD confirmation') endpoint.valid = true
+    await act(async () => resolveCommand({ ok: true, message: 'Заказ принят.' }))
+    act(() => {
+      ws.event({ type: 'response.created', response: { id: 'auto-race' } })
+      ws.event({ type: 'response.done', response: { id: 'auto-race', status: 'completed' } })
+      ws.event({ type: 'response.created', response: { id: 'reply-race' } })
+      ws.event({
+        type: 'response.output_audio.delta',
+        response_id: 'reply-race',
+        delta: btoa(String.fromCharCode(0, 16, 0, 16)),
+      })
+      vi.advanceTimersByTime(20)
+    })
+    const diagnostics = opts.onDiagnostic.mock.calls.map((call) => call[1])
+    expect(diagnostics.filter((d) => d.expects_response === true)).toHaveLength(1)
+    expect(diagnostics.filter((d) => typeof d.real_ts === 'number')).toEqual([
+      expect.objectContaining({ item_id: 'race', real_ts: expect.any(Number) }),
+    ])
+    unmount()
+  },
+)
+
+it('rejects expired offer audio before it can enter the playback queue', async () => {
+  const opts = { ...options(), isOfferCurrent: vi.fn(() => true) }
+  const { result, ws, unmount } = await connected(opts)
+  act(() =>
+    result.current.speakOffer('Выгодный заказ.', {
+      orderId: 'order1',
+      generation: 1,
+      revision: 0,
+      profitable: true,
+    }),
+  )
+  act(() => ws.event({ type: 'response.created', response: { id: 'expired-offer' } }))
+  opts.isOfferCurrent.mockReturnValue(false)
+  act(() =>
+    ws.event({
+      type: 'response.output_audio.delta',
+      response_id: 'expired-offer',
+      delta: btoa(String.fromCharCode(0, 16)),
+    }),
+  )
+  expect(sources).toHaveLength(0)
+  expect(opts.onDiagnostic.mock.calls.some((call) => call[1].stale_offer_started === true)).toBe(false)
+  unmount()
+})
+
+it('counts one stale profitable offer if it expires between scheduling and output', async () => {
+  const opts = { ...options(), isOfferCurrent: vi.fn(() => true) }
+  const { result, ws, unmount } = await connected(opts)
+  act(() =>
+    result.current.speakOffer('Выгодный заказ.', {
+      orderId: 'order1',
+      generation: 1,
+      revision: 0,
+      profitable: true,
+    }),
+  )
+  act(() => {
+    ws.event({ type: 'response.created', response: { id: 'queued-offer' } })
+    for (let i = 0; i < 2; i++)
+      ws.event({
+        type: 'response.output_audio.delta',
+        response_id: 'queued-offer',
+        delta: btoa(String.fromCharCode(0, 16)),
+      })
+  })
+  opts.isOfferCurrent.mockReturnValue(false)
+  act(() => vi.advanceTimersByTime(100))
+  const stale = opts.onDiagnostic.mock.calls.filter((call) => call[1].stale_offer_started === true)
+  expect(stale).toHaveLength(1)
+  expect(stale[0][1].offer_key).toBe('1:order1')
   unmount()
 })
 

@@ -61,13 +61,16 @@ function OrderInfo({ order: o, compact = false }: { order: PhoneOrder; compact?:
         </p>
         <div className="phone-price">
           <strong>{o.price} ₽</strong>
-          <span className="phone-distance">~{o.tripKm.toLocaleString('ru-RU')} км</span>
           {!historical && (
             <span className="phone-transfer">
               <DesignIcon name={compact ? 'courier' : 'transfer'} />
               <span>{compact ? 'Курьер' : 'Перевод'}</span>
             </span>
           )}
+        </div>
+        <div className="phone-order-distances">
+          <span>Подача {o.pickupKm.toLocaleString('ru-RU', { maximumFractionDigits: 2 })} км</span>
+          <span>Поездка {o.tripKm.toLocaleString('ru-RU', { maximumFractionDigits: 2 })} км</span>
         </div>
       </div>
       {o.comment && <p className="phone-comment">{o.comment}</p>}
@@ -86,8 +89,7 @@ function OfferDialog({
   const pending = order.status === 'bid'
   const smart = Boolean(state.modalReason)
   const { current, market, range, suggested, alternative } = assessFare(order, state)
-  const canUseFare =
-    suggested !== undefined && !(order.bidResult === 'rejected' && order.bid === suggested)
+  const canUseFare = suggested !== undefined && !(order.bidResult === 'rejected' && order.bid === suggested)
   const prices = quickBidPrices(order.bidResult === 'rejected' ? (order.bid ?? order.price) : order.price)
   const [editing, setEditing] = useState(false)
   const [offerPrice, setOfferPrice] = useState(String(prices[0]))
@@ -170,24 +172,26 @@ function OfferDialog({
                   )}
                   {market && (
                     <p>
-                      В зоне подачи за 15 минут с {market.slot.slice(11, 16)}: {market.orders} заказов,
-                      {' '}{market.drivers} водителей в ленте.
+                      В зоне подачи за 15 минут с {market.slot.slice(11, 16)}: {market.orders} заказов,{' '}
+                      {market.drivers} водителей в ленте.
                     </p>
                   )}
                   <p>
                     Подача {order.pickupMin.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мин +
-                    поездка {' '}{order.tripMin.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мин.
-                    По цене пассажира останется около {Math.round(current.profit)} ₽
-                    ({current.rate} ₽/ч) после комиссии и расходов.
+                    поездка {order.tripMin.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мин. По цене
+                    пассажира останется около {Math.round(current.profit)} ₽ ({current.rate} ₽/ч) после
+                    комиссии и расходов.
                   </p>
                   {alternative && (
                     <>
                       <p>
-                        В текущей ленте есть заказ с более высокой оценкой ·
-                        {' '}{Math.round(alternative.net)} ₽ после расходов за
-                        {' '}{Math.round(alternative.minutes)} мин ({alternative.rate} ₽/ч).
+                        В текущей ленте есть заказ с более высокой оценкой · {Math.round(alternative.net)} ₽
+                        после расходов за {Math.round(alternative.minutes)} мин ({alternative.rate} ₽/ч).
                       </p>
-                      <button type="button" onClick={() => dispatch({ type: 'select', id: alternative.order.id })}>
+                      <button
+                        type="button"
+                        onClick={() => dispatch({ type: 'select', id: alternative.order.id })}
+                      >
                         Открыть другой заказ
                       </button>
                     </>
@@ -388,8 +392,12 @@ export function Phone({
                   <div className="phone-active-order">
                     <span>
                       {active.market === undefined
-                        ? s.phase === 'pickup' ? 'Едем к отправителю' : 'Едем к получателю'
-                        : s.phase === 'pickup' ? 'Едем к пассажиру' : 'Поездка началась'}
+                        ? s.phase === 'pickup'
+                          ? 'Едем к отправителю'
+                          : 'Едем к получателю'
+                        : s.phase === 'pickup'
+                          ? 'Едем к пассажиру'
+                          : 'Поездка началась'}
                     </span>
                     <strong>
                       Заказ #{active.id} · {active.price} ₽

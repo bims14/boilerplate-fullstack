@@ -747,3 +747,12 @@
   margin-top: 14px;
   text-align: center;
 }
+.phone-order-distances {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+  color: #788172;
+  font-size: 12px;
+  line-height: 1.5;
+}

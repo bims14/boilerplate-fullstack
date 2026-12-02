@@ -14,6 +14,14 @@ const voiceState = () => ({
   onCancel: vi.fn(),
   onStopSpeaking: vi.fn(),
 })
+it('filters by pickup distance and labels pickup separately from trip length', () => {
+  const state = phoneReducer(initialPhone(), { type: 'settings', settings: { maxPickup: 1 } })
+  render(<Phone state={state} dispatch={vi.fn()} />)
+  expect(screen.queryByRole('button', { name: 'Открыть заказ 1-1001' })).not.toBeInTheDocument()
+  const card = within(screen.getByRole('button', { name: 'Открыть заказ 1-1002' }))
+  expect(card.getByText('Подача 0,7 км')).toBeInTheDocument()
+  expect(card.getByText('Поездка 3,2 км')).toBeInTheDocument()
+})
 it('switches between all four assistant states with working controls', () => {
   const state = initialPhone(),
     voice = voiceState(),

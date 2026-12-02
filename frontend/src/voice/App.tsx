@@ -25,6 +25,7 @@ import {
 } from './model'
 import { downloadVoiceLogs } from './exportLogs'
 import { VoiceLogs } from './Logs'
+import { VoiceLatency } from './VoiceLatency'
 import { Phone } from './Phone'
 import { useRecognition } from './useRecognition'
 import { useVADRecognition } from './useVADRecognition'
@@ -79,10 +80,12 @@ export function VoiceTestPage({
     onCommand: (text, binding, signal) =>
       executeYandexCommand(text, binding, signal, () => currentState.current, reduce),
     onDiagnostic: (text, details) => dispatch({ type: 'diagnostic', text, details }),
+    isOfferCurrent: (offer) => isCurrentVoiceOrder(offer.orderId, offer.generation, offer.revision),
   })
   const speech = yandexMode ? yandex.speech : routerSpeech,
     request = useRef<AbortController | null>(null),
     pendingTiming = useRef<number | null>(null)
+  const speakYandexOffer = yandex.speakOffer
   const spoken = useRef(new Set<string>()),
     lastGeneration = useRef(state.generation)
   const pendingBid = state.orders.find((o) => o.status === 'bid')
@@ -431,11 +434,17 @@ export function VoiceTestPage({
       if (
         order &&
         (speechSettings.frequency === 'normal' || estimate(order, state.settings).tier === 'great')
-      )
-        void speechFunctions.current.speak(
-          describeSmartOrder(order, speechSettings, state.modalReason === 'nearby'),
-          speechSettings,
-        )
+      ) {
+        const narration = describeSmartOrder(order, speechSettings, state.modalReason === 'nearby')
+        if (yandexMode)
+          speakYandexOffer(narration, {
+            orderId: order.id,
+            generation: state.generation,
+            revision: order.bidAttempt ?? 0,
+            profitable: estimate(order, state.settings).tier !== 'ordinary',
+          })
+        else void speechFunctions.current.speak(narration, speechSettings)
+      }
       return
     }
     if (!latest) return
@@ -466,6 +475,7 @@ export function VoiceTestPage({
     logsPage,
     yandexMode,
     yandex.status,
+    speakYandexOffer,
   ])
   useEffect(() => {
     if (speech.latency !== null && speech.latency !== undefined)
@@ -696,7 +706,9 @@ export function VoiceTestPage({
             {historicalFrame ? (
               <button
                 className="secondary"
-                disabled={Boolean(state.activeId || pendingBid) || state.historyFrame === marketReplay.length - 1}
+                disabled={
+                  Boolean(state.activeId || pendingBid) || state.historyFrame === marketReplay.length - 1
+                }
                 onClick={() => dispatch({ type: 'next-market-frame' })}
               >
                 Следующий снимок ленты
@@ -797,6 +809,7 @@ export function VoiceTestPage({
           />
         </section>
         <aside className="voice-assistant panel">
+          {yandexMode && <VoiceLatency logs={state.logs} />}
           <div className="voice-panel-heading">
             <h2>Тест управления</h2>
             <Mic size={18} />
