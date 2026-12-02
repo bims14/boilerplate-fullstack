@@ -6,6 +6,7 @@ import {
   roundFare,
   quickBidPrices,
   filterSummary,
+  pricePerHour,
   visibleOrders,
   rankedOrders,
   type PhoneAction,
@@ -38,7 +39,7 @@ function FeedOrder({
   state: PhoneState
   recommended: boolean
 }) {
-  const { suggested } = assessFare(o, state)
+  const suggested = o.replay ? undefined : assessFare(o, state).suggested
   const km = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 1 })
   return (
     <div className="phone-feed-details">
@@ -52,13 +53,16 @@ function FeedOrder({
         )}
         <div className="phone-feed-passenger">
           <strong>{o.customer}</strong>
-          <small>
+          {!o.replay && <small>
             <img src="/voice/rating.svg" alt="" />
             5,0 ·{' '}
             {state.time - o.born < 5 ? 'Сейчас' : Math.max(0, Math.round(state.time - o.born)) + ' сек.'}
-          </small>
+          </small>}
         </div>
-        <strong className="phone-feed-fare">{o.price} ₽</strong>
+        <div className="phone-feed-pricing">
+          <strong className="phone-feed-fare">{o.price} ₽</strong>
+          <small>Цена в час · {pricePerHour(o).toLocaleString('ru-RU')} ₽/ч</small>
+        </div>
       </div>
       <div className="phone-feed-route">
         <i>A</i>
@@ -78,11 +82,11 @@ function FeedOrder({
         <strong>{o.to}</strong>
       </div>
       <div className="phone-feed-tags">
-        <span>Перевод</span>
+        {o.replay ? (o.replay.notification && <span>Смарт-уведомление</span>) : <span>Перевод</span>}
         {recommended ? (
           <span className="benefit">Выгодно</span>
         ) : (
-          suggested !== undefined && <span>Можно предложить {suggested} ₽</span>
+          !o.replay && suggested !== undefined && <span>Можно предложить {suggested} ₽</span>
         )}
       </div>
     </div>
@@ -265,10 +269,16 @@ function OfferDialog({
   state,
   order,
   dispatch,
+  disabled = false,
+  onVoice,
+  listening = false,
 }: {
   state: PhoneState
   order: PhoneOrder
   dispatch: Dispatch<PhoneAction>
+  disabled?: boolean
+  onVoice?: () => void
+  listening?: boolean
 }) {
   const pending = order.status === 'bid'
   const smart = Boolean(state.modalReason)
@@ -278,7 +288,8 @@ function OfferDialog({
   const [editing, setEditing] = useState(false)
   const [offerPrice, setOfferPrice] = useState(String(prices[0]))
   const dialog = useRef<HTMLElement>(null)
-  const roundedPrice = roundFare(Number(offerPrice))
+  const roundedPrice = order.replay ? Math.round(Number(offerPrice)) : roundFare(Number(offerPrice))
+  const replayBid = order.replay?.suggestedBid
   const validPrice =
     offerPrice.trim() !== '' &&
     Number.isFinite(roundedPrice) &&
@@ -336,7 +347,7 @@ function OfferDialog({
         ) : (
           <RouteMap order={order} smart={smart} />
         )}
-        {smart && !pending && (
+        {smart && !pending && !order.replay && (
           <p className="phone-smart-reason">
             {state.modalReason === 'nearby' ? 'Заказ рядом с вами' : 'Очень выгодный заказ'}
           </p>
@@ -346,7 +357,19 @@ function OfferDialog({
           <div className="phone-offer-actions">
             {pending ? null : (
               <>
-                <div className="phone-fare-guide">
+                {order.replay ? (
+                  <div className="phone-fare-guide">
+                    <strong>{order.replay.rate} ₽/ч с учётом подачи и поездки</strong>
+                    {replayBid !== undefined && replayBid !== order.price && (
+                      <button type="button" disabled={disabled} onClick={() => {
+                        setOfferPrice(String(replayBid))
+                        setEditing(true)
+                      }}>
+                        Подставить {replayBid} ₽
+                      </button>
+                    )}
+                  </div>
+                ) : <div className="phone-fare-guide">
                   <strong>
                     {suggested !== undefined
                       ? `Ориентир встречной цены · ${suggested} ₽`
@@ -398,19 +421,19 @@ function OfferDialog({
                       Подставить {suggested} ₽
                     </button>
                   )}
-                </div>
+                </div>}
                 {order.bidResult === 'rejected' && (
                   <p className="phone-bid-caption" role="status">
                     Пассажир отклонил {order.bid} ₽. Предложите другую цену.
                   </p>
                 )}
-                <button className="phone-accept" onClick={() => dispatch({ type: 'accept', id: order.id })}>
+                <button className="phone-accept" disabled={disabled} onClick={() => dispatch({ type: 'accept', id: order.id })}>
                   Принять за {order.price} ₽
                 </button>
                 <p className="phone-bid-caption">Предложите свою цену:</p>
                 <div className="phone-bids">
                   {prices.map((price) => (
-                    <button key={price} onClick={() => dispatch({ type: 'bid', id: order.id, price })}>
+                    <button key={price} disabled={disabled} onClick={() => dispatch({ type: 'bid', id: order.id, price })}>
                       {price} ₽
                     </button>
                   ))}
@@ -436,7 +459,7 @@ function OfferDialog({
                         autoFocus
                         type="number"
                         inputMode="numeric"
-                        min={roundFare(order.originalPrice ?? order.price)}
+                        min={order.replay ? order.price : roundFare(order.originalPrice ?? order.price)}
                         max={maximumBid}
                         step="any"
                         value={offerPrice}
@@ -446,20 +469,31 @@ function OfferDialog({
                         }}
                       />
                     </label>
-                    <button className="phone-accept" disabled={!validPrice}>
+                    <button className="phone-accept" disabled={!validPrice || disabled}>
                       Предложить {validPrice ? roundedPrice : '—'} ₽
                     </button>
                   </form>
                 )}
               </>
             )}
+            {order.replay && onVoice && (
+              <button className="phone-close" onClick={onVoice} disabled={disabled && !listening}>
+                {listening ? 'Остановить микрофон' : 'Говорить'}
+              </button>
+            )}
             <button
               className={pending ? 'phone-home-dismiss' : 'phone-close'}
-              aria-label={smart && !pending ? 'Пропустить заказ' : 'Закрыть предложение'}
-              onClick={() => dispatch(smart && !pending ? { type: 'skip', id: order.id } : { type: 'close' })}
+              aria-label={(order.replay || smart) && !pending ? 'Пропустить заказ' : 'Закрыть предложение'}
+              disabled={Boolean(order.replay && disabled)}
+              onClick={() => dispatch((order.replay || smart) && !pending ? { type: 'skip', id: order.id } : { type: 'close' })}
             >
-              {pending ? null : smart ? 'Пропустить' : 'Закрыть'}
+              {pending ? null : order.replay || smart ? 'Пропустить' : 'Закрыть'}
             </button>
+            {order.replay && !pending && (
+              <button className="phone-close" onClick={() => dispatch({ type: 'close' })}>
+                Закрыть карточку
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -470,9 +504,11 @@ export function Phone({
   state: s,
   dispatch,
   voice,
+  actionsDisabled = false,
 }: {
   state: PhoneState
   dispatch: Dispatch<PhoneAction>
+  actionsDisabled?: boolean
   voice?: {
     draft?: string
     label: string
@@ -507,7 +543,7 @@ export function Phone({
   const isFeed = s.tab === 'feed' || s.tab === 'priority'
   const answering = Boolean(voice?.speaking && !modal)
   const time =
-    s.historyFrame !== undefined
+    s.replay ? s.replay.timestamp.slice(11, 16) || '—' : s.historyFrame !== undefined
       ? marketReplay[s.historyFrame].timestamp.slice(11, 16)
       : `09:${String(41 + Math.floor(s.time / 60)).padStart(2, '0')}`
   return (
@@ -620,11 +656,11 @@ export function Phone({
                   <>
                     {(s.settings.minPrice > 0 || s.settings.maxPickup > 0) && (
                       <div className="phone-tab-note" role="status">
-                        {filterSummary(s.settings)} · найдено {feed.length}
+                        {filterSummary(s.settings)} · {s.replay ? 'в ленте' : 'найдено'} {feed.length}
                       </div>
                     )}
-                    {s.tab === 'priority' && (
-                      <div className="phone-tab-note">Заказы по убыванию ожидаемого дохода</div>
+                    {(s.replay || s.tab === 'priority') && sorted.length > 0 && (
+                      <div className="phone-tab-note">Сначала заказы с большей ценой в час</div>
                     )}
                     {pendingBid && (
                       <div className="phone-active-order" role="status">
@@ -643,26 +679,24 @@ export function Phone({
                     )}
                     {sorted.map((o, index) => {
                       const score = estimate(o, s.settings)
+                      const recommended = s.replay
+                        ? s.replay.recommendedId === o.id
+                        : Boolean(voice?.enabled && !voice.listening && (voice.processing || answering) && responseOrder?.id === o.id)
                       return (
                         <article
                           key={o.id}
-                          className={`phone-feed-card ${score.tier} ${voice?.enabled && !voice.listening && (voice.processing || answering) && responseOrder?.id === o.id ? 'recommended' : ''}`}
+                          className={`phone-feed-card ${score.tier} ${recommended ? 'recommended' : ''}`}
                         >
                           <button
                             className="phone-feed-open"
                             aria-label={`Открыть заказ ${o.id}`}
                             onClick={() => dispatch({ type: 'select', id: o.id })}
                           >
-                            <span className="phone-order-number">Заказ №{index + 1}</span>
+                            <span className="phone-order-number">Заказ №{o.replay ? o.id : index + 1}</span>
                             <FeedOrder
                               order={o}
                               state={s}
-                              recommended={Boolean(
-                                voice?.enabled &&
-                                !voice.listening &&
-                                (voice.processing || answering) &&
-                                responseOrder?.id === o.id,
-                              )}
+                              recommended={recommended}
                             />
                             <span className="phone-more">
                               <DesignIcon name="more" />
@@ -684,7 +718,9 @@ export function Phone({
                             ? 'Нет заказов по вашим фильтрам'
                             : 'Ищем заказы рядом'}
                         </strong>
-                        <p>Запустите поток, добавьте заказ или измените фильтры.</p>
+                        <p>{s.replay
+                          ? s.replay.finished ? 'Смена завершена.' : 'Заказы появятся по времени смены.'
+                          : 'Запустите поток, добавьте заказ или измените фильтры.'}</p>
                       </div>
                     )}
                   </>
@@ -692,8 +728,12 @@ export function Phone({
                   <div className="phone-summary">
                     <CircleDollarSign size={34} />
                     <h2>{s.tab === 'income' ? 'Доход за смену' : 'Оплата заказов'}</h2>
-                    <strong>{s.gross} ₽</strong>
-                    <p>{s.rides} завершённых поездок</p>
+                    {s.replay ? <p>В файлах смены нет данных об оплате поездок.</p> : (
+                      <>
+                        <strong>{s.gross} ₽</strong>
+                        <p>{s.rides} завершённых поездок</p>
+                      </>
+                    )}
                     {s.orders
                       .filter((o) => o.status === 'done' || Boolean(o.bidResult))
                       .map((o) => (
@@ -714,12 +754,12 @@ export function Phone({
                 <div className="phone-feed-tools" inert={Boolean(modal)}>
                   <button
                     className="phone-order-counter"
-                    aria-label="Приоритет заказов"
+                    aria-label="Сортировать по цене в час"
                     onClick={() => dispatch({ type: 'tab', tab: 'priority' })}
                   >
                     <DesignIcon name="counter-icon" />
                     <span>
-                      {s.rides}/{feed.length}
+                      {s.replay ? feed.length : s.rides + '/' + feed.length}
                     </span>
                   </button>
                   <a href="#voice-settings" className="phone-route-filter">
@@ -757,7 +797,17 @@ export function Phone({
               </footer>
             </>
           )}
-          {modal && <OfferDialog key={modal.id} state={s} order={modal} dispatch={dispatch} />}
+          {modal && (
+            <OfferDialog
+              key={modal.id}
+              state={s}
+              order={modal}
+              dispatch={dispatch}
+              disabled={actionsDisabled}
+              onVoice={s.replay && voice?.supported ? voice.onToggle : undefined}
+              listening={voice?.listening}
+            />
+          )}
         </div>
       </div>
     </div>

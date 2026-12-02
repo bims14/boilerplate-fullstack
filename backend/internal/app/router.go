@@ -108,6 +108,7 @@ func (a *App) Router() http.Handler {
 			r.Use(mw.LoadShed(cfg.Limits.MaxInFlight, a.Metrics))
 			r.Use(mw.Timeout(cfg.Limits.RequestTimeout))
 			h.auth.PublicRoutes(r, authLimit)
+			drivee.GuestRoutes(r)
 			r.Get("/simulation/dataset", simulation.NewHandler(simulation.DataDir()))
 			r.Post("/simulation/commands", simulation.Command)
 			speech := simulation.NewSpeechServer()

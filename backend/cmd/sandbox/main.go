@@ -2,16 +2,20 @@
 package main
 
 import (
-	"boilerplate/internal/modules/simulation"
 	"context"
 	"errors"
-	"github.com/joho/godotenv"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/joho/godotenv"
+
+	"boilerplate/internal/modules/drivee"
+	"boilerplate/internal/modules/simulation"
 )
 
 func main() {
@@ -38,6 +42,9 @@ func main() {
 
 func newMux() *http.ServeMux {
 	mux := http.NewServeMux()
+	replays := chi.NewRouter()
+	drivee.GuestRoutes(replays)
+	mux.Handle("/api/v1/drivee/replay/", http.StripPrefix("/api/v1", replays))
 	speech := simulation.NewSpeechServer()
 	voice := simulation.NewVoiceAPI()
 	yandex := simulation.NewYandexRealtime()

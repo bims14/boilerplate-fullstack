@@ -1165,6 +1165,16 @@
   font-weight: 700;
   white-space: nowrap;
 }
+.phone-feed-pricing {
+  text-align: right;
+  white-space: nowrap;
+}
+.phone-feed-pricing small {
+  display: block;
+  color: var(--phone-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
 .phone-feed-route {
   display: flex;
   align-items: center;

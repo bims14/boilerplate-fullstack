@@ -25,42 +25,55 @@ type Handler struct {
 	pool   *pgxpool.Pool
 	ai     *ai.Service
 	speech speechAPI
+	guest  *guestReplays
 }
 
 func NewHandler(pool *pgxpool.Pool, aiSvc *ai.Service) *Handler {
-	return &Handler{pool, aiSvc, speechFromEnv()}
+	return &Handler{pool: pool, ai: aiSvc, speech: speechFromEnv()}
 }
 
 func (h *Handler) Routes(r chi.Router, uploads, speechLimit func(http.Handler) http.Handler) {
 	r.Route("/drivee/shifts", func(r chi.Router) {
 		r.With(uploads).Post("/", httpx.H(h.create))
 		r.Route("/{id}", func(r chi.Router) {
-			r.Get("/", httpx.H(h.view))
-			r.Post("/start", httpx.H(h.start))
-			r.Patch("/settings", httpx.H(h.settings))
-			r.Post("/next", httpx.H(h.next))
-			r.Post("/commands", httpx.H(h.command))
+			h.replayRoutes(r)
 			r.With(middleware.RequirePermission(ai.PermUse), speechLimit).Post("/voice", httpx.H(h.voice))
 			r.With(middleware.RequirePermission(ai.PermUse), speechLimit).Get("/utterances/{utterance}/audio", httpx.H(h.audio))
-			r.Post("/utterances/{utterance}/played", httpx.H(h.played))
-			r.Post("/decisions", httpx.H(h.manual))
-			r.Post("/finish", httpx.H(h.finish))
-			r.Get("/log.csv", httpx.H(h.export))
 		})
 	})
 }
 
-func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
-	p, err := httpx.Principal(r)
-	if err != nil {
-		return err
-	}
+func (h *Handler) replayRoutes(r chi.Router) {
+	r.Get("/", httpx.H(h.view))
+	r.Post("/start", httpx.H(h.start))
+	r.Patch("/settings", httpx.H(h.settings))
+	r.Post("/next", httpx.H(h.next))
+	r.Post("/commands", httpx.H(h.command))
+	r.Post("/utterances/{utterance}/played", httpx.H(h.played))
+	r.Post("/decisions", httpx.H(h.manual))
+	r.Post("/finish", httpx.H(h.finish))
+	r.Get("/log.csv", httpx.H(h.export))
+}
+
+func importUpload(r *http.Request, historical bool) (Dataset, error) {
 	if err := r.ParseMultipartForm(2 << 20); err != nil {
-		return apperr.BadRequest("expected CSV files as multipart/form-data")
+		var maxSize *http.MaxBytesError
+		if errors.As(err, &maxSize) {
+			return Dataset{}, apperr.New(http.StatusRequestEntityTooLarge, "body_too_large", "upload exceeds size limit")
+		}
+		return Dataset{}, apperr.BadRequest("expected CSV files as multipart/form-data")
 	}
 	defer r.MultipartForm.RemoveAll()
+	names := []string{"orders", "feed_snapshots", "smart_notifications"}
+	var shift string
+	if historical {
+		names = append(names, "bids")
+		shift = r.FormValue("shift_id")
+	} else if len(r.MultipartForm.File) != len(names) || len(r.MultipartForm.Value) != 0 {
+		return Dataset{}, apperr.BadRequest("select orders.csv, feed_snapshots.csv and smart_notifications.csv of one shift")
+	}
 	files := map[string]io.Reader{}
-	for _, name := range []string{"orders", "feed_snapshots", "smart_notifications", "bids"} {
+	for _, name := range names {
 		headers := r.MultipartForm.File[name]
 		if len(headers) == 0 {
 			headers = r.MultipartForm.File[name+".csv"]
@@ -69,18 +82,30 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		if len(headers) != 1 {
-			return apperr.BadRequest("expected one file for " + name)
+			return Dataset{}, apperr.BadRequest("expected one file for " + name)
 		}
 		f, e := headers[0].Open()
 		if e != nil {
-			return e
+			return Dataset{}, e
 		}
 		defer f.Close()
 		files[name] = f
 	}
-	dataset, err := Import(files, r.FormValue("shift_id"))
+	dataset, err := Import(files, shift)
 	if err != nil {
-		return apperr.BadRequest(err.Error())
+		return Dataset{}, apperr.BadRequest(err.Error())
+	}
+	return dataset, nil
+}
+
+func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
+	p, err := httpx.Principal(r)
+	if err != nil {
+		return err
+	}
+	dataset, err := importUpload(r, true)
+	if err != nil {
+		return err
 	}
 	data, err := json.Marshal(dataset)
 	if err != nil {
@@ -105,6 +130,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 type operation func(*Dataset, *State, time.Time) (any, error)
 
 func (h *Handler) access(r *http.Request, write bool, op operation) (any, error) {
+	if h.guest != nil {
+		return h.guest.access(r, write, op)
+	}
 	p, err := httpx.Principal(r)
 	if err != nil {
 		return nil, err
@@ -208,7 +236,7 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Handler) next(w http.ResponseWriter, r *http.Request) error {
 	return h.send(w, r, true, func(d *Dataset, s *State, now time.Time) (any, error) {
-		return s.recommendation(s.view(d, now), now), nil
+		return s.recommendation(d, s.view(d, now), now), nil
 	})
 }
 
@@ -325,13 +353,15 @@ func (h *Handler) runCommand(w http.ResponseWriter, r *http.Request, cmd Command
 	if cmd.Text == "" || len(cmd.Text) > 4000 {
 		return apperr.BadRequest("expected nonempty transcript up to 4000 bytes")
 	}
-	principal, err := httpx.Principal(r)
-	if err != nil {
-		return err
-	}
-	classifier := h.ai
-	if !principal.Can(ai.PermUse) {
-		classifier = nil
+	var classifier *ai.Service
+	if h.guest == nil {
+		principal, err := httpx.Principal(r)
+		if err != nil {
+			return err
+		}
+		if principal.Can(ai.PermUse) {
+			classifier = h.ai
+		}
 	}
 	in := interpret(r.Context(), classifier, cmd.Text)
 	return h.send(w, r, true, func(d *Dataset, s *State, now time.Time) (any, error) {

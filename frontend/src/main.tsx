@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './sandbox/App'
 import { ExperimentApp } from './experiment/App'
 import { AppHeader, type Page } from './shared/AppHeader'
-import { VoiceTestPage } from './voice/App'
+import { VoiceWorkspace } from './voice/App'
 import './index.css'
 function Root() {
   const [mode, setMode] = useState(location.hash)
@@ -19,7 +19,7 @@ function Root() {
       {page === 'sandbox' ? (
         <App />
       ) : page === 'voice' ? (
-        <VoiceTestPage settingsPage={mode === '#voice-settings'} logsPage={mode === '#voice-logs'} />
+        <VoiceWorkspace settingsPage={mode === '#voice-settings'} logsPage={mode === '#voice-logs'} />
       ) : (
         <ExperimentApp />
       )}

@@ -25,6 +25,7 @@ export interface PhoneOrder {
   customer: string
   avatar?: string
   market?: MarketContext | null
+  replay?: { rate: number; suggestedBid: number; notification: boolean }
   born: number
   expires: number
   status: 'feed' | 'accepted' | 'skipped' | 'bid' | 'done' | 'expired'
@@ -83,9 +84,11 @@ export function visibleOrders(s: PhoneState) {
 }
 export function rankedOrders(s: PhoneState) {
   const feed = visibleOrders(s)
-  return s.tab === 'priority'
-    ? feed.sort((a, b) => estimate(b, s.settings).rate - estimate(a, s.settings).rate)
-    : feed
+  return s.replay || s.tab === 'priority' ? feed.sort((a, b) => pricePerHour(b) - pricePerHour(a)) : feed
+}
+
+export function pricePerHour(order: PhoneOrder) {
+  return order.replay?.rate ?? Math.floor((order.price * 60) / Math.max(1, order.pickupMin + order.tripMin))
 }
 export function loadBidTiming() {
   try {
@@ -139,6 +142,7 @@ export interface PhoneState {
   focusId?: string
   activeId?: string
   historyFrame?: number
+  replay?: { timestamp: string; recommendedId?: string; finished: boolean }
   phase: 'idle' | 'pickup' | 'trip'
   until: number
   alerted: string[]
@@ -242,6 +246,7 @@ const great: Omit<PhoneOrder, 'id' | 'born' | 'expires' | 'status'> = {
   comment: 'От двери до двери. Пакет. Отправитель: главный вход, получатель: вход у перекрёстка.',
 }
 export function estimate(o: PhoneOrder, s: PhoneSettings) {
+  if (o.replay) return { profit: o.price, rate: o.replay.rate, fits: true, tier: 'ordinary' as const }
   const profit = o.price * (1 - s.commission) - (o.pickupKm + o.tripKm) * s.costPerKm
   const rate = Math.floor((profit / Math.max(1, o.pickupMin + o.tripMin)) * 60)
   const fits = o.price >= s.minPrice && (!s.maxPickup || o.pickupKm <= s.maxPickup)

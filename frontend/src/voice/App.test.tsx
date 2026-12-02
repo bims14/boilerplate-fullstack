@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
-import { VoiceTestPage } from './App'
+import { VoiceTestPage, VoiceWorkspace } from './App'
 import { speechDefaults } from './speech'
 import type { DuplexVoiceProps } from './DuplexVoice'
 const duplex = vi.hoisted(() => ({ props: undefined as DuplexVoiceProps | undefined }))
@@ -658,4 +658,16 @@ it('displays dictated driver rules on the left and applies them to the feed', ()
   say('Дима, сбрось правила')
   expect(rules.getAllByText('Без ограничения')).toHaveLength(2)
   expect(screen.getAllByRole('button', { name: /Открыть заказ / })).toHaveLength(2)
+})
+
+it('opens CSV loading on the same voice page and keeps the phone on-screen', () => {
+  const hash = location.hash
+  render(<VoiceWorkspace settingsPage={false} logsPage={false} />)
+  expect(screen.getByRole('region', { name: 'Эмулятор телефона' })).toBeVisible()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Загрузить смену из CSV' }))
+
+  expect(location.hash).toBe(hash)
+  expect(screen.getByLabelText('Файлы смены')).toBeVisible()
+  expect(screen.getByRole('region', { name: 'Эмулятор телефона' })).toBeVisible()
 })

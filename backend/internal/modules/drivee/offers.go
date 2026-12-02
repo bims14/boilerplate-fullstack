@@ -5,8 +5,8 @@ import (
 	"math"
 )
 
-// OfferPolicy is also supplied to the map sandbox, so both replay modes use the
-// same speed, profitability threshold, bid cap and notification lifetime.
+// OfferPolicy supplies the shared evaluation constants and the map sandbox's
+// fixed profitability threshold.
 type OfferPolicy struct {
 	PickupSpeedKmh      float64 `json:"pickupSpeedKmh"`
 	MinimumSeconds      int     `json:"minimumSeconds"`
@@ -23,7 +23,7 @@ func DefaultOfferPolicy() OfferPolicy {
 // service. The sandbox receives its policy. Outcomes never enter the score.
 func AssessOffer(order Order, pickup int, settings Settings) Card {
 	policy := DefaultOfferPolicy()
-	seconds := math.Max(float64(policy.MinimumSeconds), float64(order.Duration)+float64(pickup)*3.6/policy.PickupSpeedKmh)
+	seconds := offerSeconds(order, pickup, policy)
 	rate := int(float64(order.Price) * 3600 / seconds)
 	bid := order.Price
 	if order.Suggested > bid {
@@ -31,6 +31,10 @@ func AssessOffer(order Order, pickup int, settings Settings) Card {
 	}
 	fits := order.Price >= settings.MinPrice && (settings.MaxPickup == 0 || pickup <= settings.MaxPickup)
 	return Card{order, pickup, bid, rate, fits, fmt.Sprintf("%d ₽/ч с учётом подачи", rate)}
+}
+
+func offerSeconds(order Order, pickup int, policy OfferPolicy) float64 {
+	return math.Max(float64(policy.MinimumSeconds), float64(order.Duration)+float64(pickup)*3.6/policy.PickupSpeedKmh)
 }
 
 // CommandIntent exposes the deterministic Russian command parser to the local

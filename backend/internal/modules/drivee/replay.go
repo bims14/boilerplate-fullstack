@@ -161,32 +161,24 @@ func (v View) find(id int64) (Card, bool) {
 	return Card{}, false
 }
 
-func (s *State) recommendation(v View, now time.Time) *Utterance {
+func (s *State) recommendation(d *Dataset, v View, now time.Time) *Utterance {
 	if !v.Started || !s.Settings.Voice || v.Finished {
 		return nil
 	}
-	heard := make(map[int64]bool)
-	for _, entry := range s.Log {
-		if entry.Speaker == "assistant" && entry.Action == "recommend" {
-			heard[entry.OrderID] = true
-		}
+	candidates := s.availableOffers(v)
+	if len(candidates) == 0 {
+		return nil
 	}
-	var best Card
-	for _, cards := range [][]Card{v.Notifications, v.Feed} {
-		for _, c := range cards {
-			if _, ok := s.Decisions[c.ID]; ok {
-				continue
-			}
-			if heard[c.ID] {
-				continue
-			}
-			if c.Fits && c.Rate >= DefaultOfferPolicy().MinimumRate && c.Rate > best.Rate {
-				best = c
-			}
-		}
-	}
+	best := marketCandidate(candidates, recentOffers(d, s.clock(d, now)))
 	if best.ID == 0 {
 		return nil
+	}
+	// When an advised order still leads the live feed, stay quiet rather
+	// than walking down the list on each request.
+	for _, entry := range s.Log {
+		if entry.Speaker == "assistant" && entry.Action == "recommend" && entry.OrderID == best.ID {
+			return nil
+		}
 	}
 	id := fmt.Sprintf("order-%d-%d-%d", best.ID, best.Bid, best.Pickup)
 	if issued := s.Speech[id]; issued != nil {
@@ -194,7 +186,7 @@ func (s *State) recommendation(v View, now time.Time) *Utterance {
 	}
 	u := &Utterance{
 		ID: id, Issued: now, Action: "recommend", OrderID: best.ID, Bid: best.Bid,
-		Text: fmt.Sprintf("Подача %d метров. Советую ставку %d рублей.", best.Pickup, best.Bid),
+		Text: fmt.Sprintf("Советую взять заказ №%d. Ставка %d рублей.", best.ID, best.Bid),
 	}
 	s.Speech[id] = u
 	return u

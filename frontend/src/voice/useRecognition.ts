@@ -4,6 +4,7 @@ export interface RecognitionOptions {
   onInterim?: (text: string) => void
   onSpeechStart?: () => void
   onSpeechEnd?: () => void
+  onBrowserSpeechEnd?: () => void
   onMisfire?: () => void
   processedInput?: boolean
   quietSilence?: boolean
@@ -32,6 +33,7 @@ export interface Recognition {
   onend: (() => void) | null
   onerror: ((event: { error: string }) => void) | null
   onresult: ((event: { resultIndex: number; results: ArrayLike<RecognitionResult> }) => void) | null
+  onspeechend?: (() => void) | null
   start(track?: MediaStreamTrack): void
   stop(): void
   abort(): void
@@ -104,6 +106,11 @@ export function useRecognition() {
     const finalResults = new Set<number>()
     r.onstart = () => {
       if (current.current === r) setStatus('listening')
+    }
+    if (options?.onBrowserSpeechEnd) {
+      r.onspeechend = () => {
+        if (current.current === r) options.onBrowserSpeechEnd?.()
+      }
     }
     r.onend = () => {
       if (current.current === r) {

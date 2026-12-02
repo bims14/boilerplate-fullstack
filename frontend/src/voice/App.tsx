@@ -37,17 +37,33 @@ import { useYandexVoice } from './useYandexVoice'
 import { captureYandexBinding, executeYandexCommand, yandexVoiceContext } from './yandexCommands'
 import { canAnnounce, describeSmartOrder, loadSpeechSettings, parseFastCommand } from './speech'
 import { VoiceSettings } from './Settings'
+import { VoiceShiftReplay } from './ShiftReplay'
 import { marketReplay } from './marketReplay.generated'
 import type { CommandIntent } from '../sandbox/engine'
 import './voice.css'
 import './phone.css'
 const base = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+export function VoiceWorkspace({ settingsPage, logsPage }: { settingsPage: boolean; logsPage: boolean }) {
+  const [replay, setReplay] = useState(false)
+  const subpage = settingsPage || logsPage
+  return (
+    <>
+      {replay && <VoiceShiftReplay visible={!subpage} onDemo={() => setReplay(false)} />}
+      {(!replay || subpage) && (
+        <VoiceTestPage settingsPage={settingsPage} logsPage={logsPage} onReplay={() => setReplay(true)} />
+      )}
+    </>
+  )
+}
+
 export function VoiceTestPage({
   settingsPage = false,
   logsPage = false,
+  onReplay,
 }: {
   settingsPage?: boolean
   logsPage?: boolean
+  onReplay?: () => void
 }) {
   const [state, reduce] = useReducer(phoneReducer, undefined, () => {
       const s = initialPhone()
@@ -646,6 +662,11 @@ export function VoiceTestPage({
       <div className="voice-workspace">
         <aside className="voice-controls panel">
           <nav className="voice-section-nav" aria-label="Разделы смарт-уведомлений">
+            {onReplay && (
+              <button onClick={onReplay} className="secondary">
+                Загрузить смену из CSV
+              </button>
+            )}
             <a href="#voice-settings" className="secondary">
               <Settings2 size={16} />
               Все настройки

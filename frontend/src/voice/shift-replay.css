@@ -1,0 +1,25 @@
+.voice-replay[hidden] {
+  display: none;
+}
+.voice-replay .replay-form {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.voice-replay .replay-form h2 {
+  font-size: 16px;
+  font-weight: 650;
+}
+.voice-replay .replay-form label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.voice-replay .replay-form input:not([type='checkbox']) {
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px;
+  border: 1px solid #d5dccd;
+  border-radius: 6px;
+}

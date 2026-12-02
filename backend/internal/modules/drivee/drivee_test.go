@@ -42,7 +42,7 @@ func TestShiftFlow(t *testing.T) {
 	start := time.Date(2026, 2, 1, 5, 0, 0, 0, time.UTC)
 	s := newState(start)
 	first := s.view(&d, start)
-	if len(first.Notifications) != 0 || first.Feed[0].ID != 2 || s.recommendation(first, start) != nil {
+	if len(first.Notifications) != 0 || first.Feed[0].ID != 2 || s.recommendation(&d, first, start) != nil {
 		t.Fatal(first)
 	}
 	s.Settings.Voice = true
@@ -51,7 +51,7 @@ func TestShiftFlow(t *testing.T) {
 	if len(current.Notifications) != 1 || current.Feed[0].ID != 2 {
 		t.Fatal(current)
 	}
-	u := s.recommendation(current, second)
+	u := s.recommendation(&d, current, second)
 	if u == nil || u.OrderID != 1 || len(s.Log) != 0 {
 		t.Fatal(u)
 	}
@@ -61,7 +61,7 @@ func TestShiftFlow(t *testing.T) {
 	}
 	u.Played = &second
 	s.record(&d, "assistant", *u, second)
-	if s.recommendation(current, second) != nil {
+	if s.recommendation(&d, current, second) != nil {
 		t.Fatal("duplicate or unprofitable recommendation")
 	}
 	ended := start.Add(2300 * time.Millisecond)
@@ -93,7 +93,7 @@ func TestExpiredTargetAndFilters(t *testing.T) {
 	now := time.Now()
 	s := newState(now)
 	s.Settings.Voice = true
-	u := s.recommendation(s.view(&d, now), now)
+	u := s.recommendation(&d, s.view(&d, now), now)
 	s.record(&d, "assistant", *u, now)
 	later := now.Add(11 * time.Second)
 	cmd := Command{ID: "b", Text: "Бери", Ended: later}
