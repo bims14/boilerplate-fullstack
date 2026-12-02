@@ -131,6 +131,35 @@ async function connected(opts = options()) {
   expect(hook.result.current.status).toBe('listening')
   return { ...hook, ws, opts }
 }
+
+it('closes the socket and microphone when Yandex is disabled', async () => {
+  const opts = options()
+  const { result, rerender } = renderHook(({ enabled }) => useYandexVoice({ ...opts, enabled }), {
+    initialProps: { enabled: true },
+  })
+  await act(async () => {
+    await result.current.connect()
+  })
+  const ws = SocketMock.current
+  act(() => ws.event({ type: 'session.updated' }))
+  expect(result.current.status).toBe('listening')
+  rerender({ enabled: false })
+  expect(ws.close).toHaveBeenCalledOnce()
+  expect(trackStop).toHaveBeenCalledOnce()
+  expect(local.destroy).toHaveBeenCalledOnce()
+  expect(result.current.status).toBe('idle')
+  act(() => ws.event({ type: 'session.updated' }))
+  expect(result.current.status).toBe('idle')
+})
+
+it('returns to idle and releases audio resources after the socket disconnects', async () => {
+  const { result, ws } = await connected()
+  act(() => ws.onclose?.())
+  expect(result.current.status).toBe('idle')
+  expect(ws.close).toHaveBeenCalledOnce()
+  expect(trackStop).toHaveBeenCalledOnce()
+  expect(result.current.speech.speaking).toBe(false)
+})
 function begin(ws: SocketMock, id = 'u1') {
   ws.event({ type: 'input_audio_buffer.speech_started', item_id: id })
   ws.event({ type: 'input_audio_buffer.speech_stopped', item_id: id })

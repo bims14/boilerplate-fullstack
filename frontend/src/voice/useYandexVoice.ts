@@ -221,6 +221,7 @@ export function useYandexVoice(options: Options) {
     s.handshakeTimeout = timeout
     try {
       await context.resume()
+      if (!live()) return
       if (context.sampleRate !== yandexSampleRate) throw new Error('Браузер не поддерживает аудио 44,1 кГц.')
       const ticketResponse = await fetch(base + '/api/v1/simulation/yandex/ticket', {
         method: 'POST',

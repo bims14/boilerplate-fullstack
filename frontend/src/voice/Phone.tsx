@@ -92,10 +92,14 @@ function OrderInfo({
   order: o,
   compact = false,
   waiting = false,
+  offer = false,
+  beneficial = false,
 }: {
   order: PhoneOrder
   compact?: boolean
   waiting?: boolean
+  offer?: boolean
+  beneficial?: boolean
 }) {
   const historical = o.market !== undefined
   return (
@@ -110,7 +114,7 @@ function OrderInfo({
         {!historical && (
           <>
             <small>
-              <DesignIcon name={waiting ? 'waiting-rating' : 'rating'} />
+              <DesignIcon name={waiting || offer ? 'waiting-rating' : 'rating'} />
               5,0
             </small>
             <small className="phone-customer-age">Только что</small>
@@ -119,16 +123,17 @@ function OrderInfo({
       </div>
       <div className="phone-addresses">
         <strong>
-          <i>А</i>
+          <i>{offer ? 'A' : 'А'}</i>
           {o.from}
         </strong>
         <p>
-          <i>Б</i>
+          <i>{offer ? 'B' : 'Б'}</i>
           {o.to}
         </p>
         <div className="phone-price">
           <strong>{o.price} ₽</strong>
-          {!historical && (
+          {offer && beneficial && <span className="phone-order-benefit">Выгодно</span>}
+          {!historical && !offer && (
             <span className="phone-transfer">
               <DesignIcon name={waiting ? 'waiting-transfer' : compact ? 'courier' : 'transfer'} />
               <span>{compact && !waiting ? 'Курьер' : 'Перевод'}</span>
@@ -276,6 +281,15 @@ function OfferDialog({
   const canUseFare = suggested !== undefined && !(order.bidResult === 'rejected' && order.bid === suggested)
   const prices = quickBidPrices(order.bidResult === 'rejected' ? (order.bid ?? order.price) : order.price)
   const [editing, setEditing] = useState(false)
+  const [showFareGuide, setShowFareGuide] = useState(false)
+  const preferredPrice = canUseFare ? suggested! : prices[0]
+  const bidOptions = [
+    ...new Set([
+      preferredPrice,
+      ...prices,
+      roundFare((order.bidResult === 'rejected' ? (order.bid ?? order.price) : order.price) * 1.5),
+    ]),
+  ].slice(0, 4)
   const [offerPrice, setOfferPrice] = useState(String(prices[0]))
   const dialog = useRef<HTMLElement>(null)
   const roundedPrice = roundFare(Number(offerPrice))
@@ -314,7 +328,7 @@ function OfferDialog({
     }
   }, [dispatch])
   return (
-    <div className={`phone-offer-overlay ${pending ? 'phone-waiting-overlay' : ''}`}>
+    <div className={`phone-offer-overlay ${pending ? 'phone-waiting-overlay' : 'phone-order-overlay'}`}>
       <section
         ref={dialog}
         tabIndex={-1}
@@ -342,63 +356,16 @@ function OfferDialog({
           </p>
         )}
         <div className="phone-offer-body">
-          <OrderInfo order={order} compact waiting={pending} />
+          <OrderInfo
+            order={order}
+            compact
+            waiting={pending}
+            offer={!pending}
+            beneficial={estimate(order, state.settings).tier !== 'ordinary'}
+          />
           <div className="phone-offer-actions">
             {pending ? null : (
               <>
-                <div className="phone-fare-guide">
-                  <strong>
-                    {suggested !== undefined
-                      ? `Ориентир встречной цены · ${suggested} ₽`
-                      : !range
-                        ? 'Рыночная оценка недоступна'
-                        : order.price > range.high
-                          ? 'Цена пассажира выше обычного диапазона'
-                          : 'Цена пассажира в обычном диапазоне'}
-                  </strong>
-                  {range && (
-                    <p>
-                      Похожие завершённые поездки: {range.low}–{range.high} ₽, медиана {range.typical} ₽.
-                    </p>
-                  )}
-                  {market && (
-                    <p>
-                      В зоне подачи за 15 минут с {market.slot.slice(11, 16)}: {market.orders} заказов,{' '}
-                      {market.drivers} водителей в ленте.
-                    </p>
-                  )}
-                  <p>
-                    Подача {order.pickupMin.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мин +
-                    поездка {order.tripMin.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мин. По цене
-                    пассажира останется около {Math.round(current.profit)} ₽ ({current.rate} ₽/ч) после
-                    комиссии и расходов.
-                  </p>
-                  {alternative && (
-                    <>
-                      <p>
-                        В текущей ленте есть заказ с более высокой оценкой · {Math.round(alternative.net)} ₽
-                        после расходов за {Math.round(alternative.minutes)} мин ({alternative.rate} ₽/ч).
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => dispatch({ type: 'select', id: alternative.order.id })}
-                      >
-                        Открыть другой заказ
-                      </button>
-                    </>
-                  )}
-                  {canUseFare && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOfferPrice(String(suggested))
-                        setEditing(true)
-                      }}
-                    >
-                      Подставить {suggested} ₽
-                    </button>
-                  )}
-                </div>
                 {order.bidResult === 'rejected' && (
                   <p className="phone-bid-caption" role="status">
                     Пассажир отклонил {order.bid} ₽. Предложите другую цену.
@@ -409,19 +376,94 @@ function OfferDialog({
                 </button>
                 <p className="phone-bid-caption">Предложите свою цену:</p>
                 <div className="phone-bids">
-                  {prices.map((price) => (
-                    <button key={price} onClick={() => dispatch({ type: 'bid', id: order.id, price })}>
+                  {bidOptions.map((price, index) => (
+                    <button
+                      className={index === 0 ? 'preferred' : ''}
+                      key={price}
+                      onClick={() => dispatch({ type: 'bid', id: order.id, price })}
+                    >
                       {price} ₽
                     </button>
                   ))}
+                </div>
+                <div className="phone-bid-options-footer">
                   <button
+                    className="phone-fare-explanation"
+                    aria-label="Как рассчитана цена"
+                    aria-expanded={showFareGuide}
+                    aria-controls="phone-fare-guide"
+                    onClick={() => setShowFareGuide(!showFareGuide)}
+                  >
+                    {canUseFare ? 'Оптимальная' : 'Встречная'}
+                    <DesignIcon name="fare-info" />
+                  </button>
+                  <button
+                    className="phone-own-price"
                     aria-label="Редактировать цену"
                     aria-expanded={editing}
                     onClick={() => setEditing(!editing)}
                   >
-                    <DesignIcon name="edit" />
+                    Своя цена
                   </button>
                 </div>
+                {showFareGuide && (
+                  <div id="phone-fare-guide">
+                    <div className="phone-fare-guide">
+                      <strong>
+                        {suggested !== undefined
+                          ? `Ориентир встречной цены · ${suggested} ₽`
+                          : !range
+                            ? 'Рыночная оценка недоступна'
+                            : order.price > range.high
+                              ? 'Цена пассажира выше обычного диапазона'
+                              : 'Цена пассажира в обычном диапазоне'}
+                      </strong>
+                      {range && (
+                        <p>
+                          Похожие завершённые поездки: {range.low}–{range.high} ₽, медиана {range.typical} ₽.
+                        </p>
+                      )}
+                      {market && (
+                        <p>
+                          В зоне подачи за 15 минут с {market.slot.slice(11, 16)}: {market.orders} заказов,{' '}
+                          {market.drivers} водителей в ленте.
+                        </p>
+                      )}
+                      <p>
+                        Подача {order.pickupMin.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мин +
+                        поездка {order.tripMin.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мин. По
+                        цене пассажира останется около {Math.round(current.profit)} ₽ ({current.rate} ₽/ч)
+                        после комиссии и расходов.
+                      </p>
+                      {alternative && (
+                        <>
+                          <p>
+                            В текущей ленте есть заказ с более высокой оценкой · {Math.round(alternative.net)}{' '}
+                            ₽ после расходов за {Math.round(alternative.minutes)} мин ({alternative.rate}{' '}
+                            ₽/ч).
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => dispatch({ type: 'select', id: alternative.order.id })}
+                          >
+                            Открыть другой заказ
+                          </button>
+                        </>
+                      )}
+                      {canUseFare && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOfferPrice(String(suggested))
+                            setEditing(true)
+                          }}
+                        >
+                          Подставить {suggested} ₽
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {editing && (
                   <form
                     className="phone-custom-price"
@@ -477,6 +519,7 @@ export function Phone({
     draft?: string
     label: string
     enabled: boolean
+    connectionStatus?: 'idle' | 'connecting' | 'listening'
     listening: boolean
     processing?: boolean
     speaking?: boolean
@@ -542,7 +585,9 @@ export function Phone({
                   <DesignIcon name="menu" />
                 </a>
                 <button
-                  className={`phone-assistant-status ${voice?.enabled && (voice.listening || voice.processing || answering) ? 'engaged' : ''}`}
+                  className={`phone-assistant-status ${(voice?.connectionStatus !== undefined ? voice.connectionStatus === 'listening' : voice?.enabled && (voice.listening || voice.processing || answering)) ? 'engaged' : ''}`}
+                  data-connection-status={voice?.connectionStatus}
+                  aria-busy={voice?.connectionStatus === 'connecting'}
                   aria-label={answering && responseOrder ? 'Открыть заказ' : 'Говорить'}
                   title={voice?.label}
                   disabled={Boolean(voice && !voice.supported)}

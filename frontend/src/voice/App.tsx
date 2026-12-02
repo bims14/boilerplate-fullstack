@@ -67,6 +67,7 @@ export function VoiceTestPage({
     [duplexPhase, setDuplexPhase] = useState<DuplexPhase>('idle')
   const browserRecognition = useRecognition()
   const yandexMode = speechSettings.engine === 'yandex'
+  const [yandexConnectRequested, setYandexConnectRequested] = useState(false)
   const feedRecognition = useVADRecognition(speechSettings, (details) =>
     dispatch({ type: 'diagnostic', text: 'Endpoint Detection в ленте.', details }),
   )
@@ -85,6 +86,26 @@ export function VoiceTestPage({
   const speech = yandexMode ? yandex.speech : routerSpeech,
     request = useRef<AbortController | null>(null),
     pendingTiming = useRef<number | null>(null)
+  const connectYandex = yandex.connect
+  useEffect(() => {
+    if (!yandexConnectRequested) return
+    if (!yandexMode || settingsPage || logsPage) {
+      setYandexConnectRequested(false)
+      return
+    }
+    if (speechSettings.enabled && speechSettings.voiceControl) {
+      setYandexConnectRequested(false)
+      void connectYandex()
+    }
+  }, [
+    yandexConnectRequested,
+    yandexMode,
+    settingsPage,
+    logsPage,
+    speechSettings.enabled,
+    speechSettings.voiceControl,
+    connectYandex,
+  ])
   const speakYandexOffer = yandex.speakOffer
   const spoken = useRef(new Set<string>()),
     lastGeneration = useRef(state.generation)
@@ -410,11 +431,16 @@ export function VoiceTestPage({
     }
     if (wakeEnabled && (wakeStage === 'speaking' || wakeStage === 'processing')) return
     const latest = yandexMode ? state.logs.find((log) => log.kind !== 'diagnostic') : state.logs[0]
+    const isOfferLog = Boolean(
+      latest && (latest.text.startsWith('Очень выгодный') || latest.text.startsWith('Заказ рядом')),
+    )
     // Command confirmations come from the committed reducer log, never from a
     // model's unverified success claim. Prefer them to a changed offer modal.
     if (yandexMode) {
       const result = state.logs.find((log) => log.kind !== 'diagnostic')
-      if (result?.kind === 'assistant') {
+      // Smart-offer logs are narrated by the offer branch below. Treating them
+      // as command replies also would speak the same order again on a feed update.
+      if (result?.kind === 'assistant' && !isOfferLog) {
         const key = `${state.generation}:${result.id}`
         if (!spoken.current.has(key)) {
           spoken.current.add(key)
@@ -451,7 +477,6 @@ export function VoiceTestPage({
     const key = `${state.generation}:${latest.id}`
     if (spoken.current.has(key)) return
     let message = ''
-    const isOfferLog = latest.text.startsWith('Очень выгодный') || latest.text.startsWith('Заказ рядом')
     if (!isOfferLog && speechSettings.results && (latest.kind === 'assistant' || latest.kind === 'action')) {
       message = latest.text.startsWith('Пассажир')
         ? latest.text
@@ -549,8 +574,13 @@ export function VoiceTestPage({
   function startListening() {
     if (yandexMode) {
       recognition.stop()
-      if (yandex.status === 'idle') void yandex.connect()
-      else yandex.disconnect()
+      if (yandex.status !== 'idle' || yandexConnectRequested) {
+        setYandexConnectRequested(false)
+        yandex.disconnect()
+      } else if (!speechSettings.enabled || !speechSettings.voiceControl) {
+        setSpeechSettings({ ...speechSettings, enabled: true, voiceControl: true })
+        setYandexConnectRequested(true)
+      } else void yandex.connect()
       return
     }
     if (wakeEnabled && !smartWindow) {
@@ -571,6 +601,7 @@ export function VoiceTestPage({
     recognition.start((command) => void submit(command, context))
   }
   function reset(historical?: boolean) {
+    setYandexConnectRequested(false)
     yandex.disconnect()
     recognition.stop()
     speech.stop()
@@ -756,8 +787,10 @@ export function VoiceTestPage({
             state={state}
             dispatch={dispatch}
             voice={{
-              enabled:
-                speechSettings.enabled && speechSettings.voiceControl && speechSettings.wakeWordEnabled,
+              enabled: yandexMode
+                ? yandex.status !== 'idle'
+                : speechSettings.enabled && speechSettings.voiceControl && speechSettings.wakeWordEnabled,
+              connectionStatus: yandexMode ? yandex.status : undefined,
               draft: wakeDraft,
               listening: wakeEnabled
                 ? wakePhase === 'command' && ['waiting', 'speaking', 'followup'].includes(wakeStage)
@@ -769,32 +802,43 @@ export function VoiceTestPage({
                 else startListening()
               },
               onCancel: () => {
-                if (wakeEnabled) cancelVoiceCommand()
+                if (yandexMode) yandex.disconnect()
+                else if (wakeEnabled) cancelVoiceCommand()
                 else recognition.stop()
               },
               onStopSpeaking: speech.stop,
               supported: feedRecognition.supported,
-              error: wakePhase === 'error' ? recognition.error : '',
-              label: !feedRecognition.supported
-                ? 'Голосовой ввод недоступен'
-                : !speechSettings.enabled || !speechSettings.voiceControl || !speechSettings.wakeWordEnabled
-                  ? 'Включить «Дима»'
-                  : wakePhase === 'error'
-                    ? 'Дима · ошибка микрофона'
-                    : recognition.status === 'requesting'
-                      ? 'Дима · разрешите микрофон'
-                      : pendingBid
-                        ? 'Дима · ждём ответ пассажира'
-                        : state.activeId
-                          ? 'Дима · активная поездка'
-                          : smartWindow
-                            ? 'Дима · смарт-уведомление'
-                            : wakePhase === 'command'
-                              ? wakeLabel
-                              : speech.speaking
-                                ? 'Дима · озвучиваю результат'
-                                : 'Скажите «Дима»',
+              error: yandexMode ? yandex.speech.error : wakePhase === 'error' ? recognition.error : '',
+              label: yandexMode
+                ? yandex.status === 'listening'
+                  ? 'Яндекс подключён · отключить'
+                  : yandex.status === 'connecting'
+                    ? 'Подключаю Яндекс… · отменить'
+                    : 'Подключить Диму · Яндекс'
+                : !feedRecognition.supported
+                  ? 'Голосовой ввод недоступен'
+                  : !speechSettings.enabled || !speechSettings.voiceControl || !speechSettings.wakeWordEnabled
+                    ? 'Включить «Дима»'
+                    : wakePhase === 'error'
+                      ? 'Дима · ошибка микрофона'
+                      : recognition.status === 'requesting'
+                        ? 'Дима · разрешите микрофон'
+                        : pendingBid
+                          ? 'Дима · ждём ответ пассажира'
+                          : state.activeId
+                            ? 'Дима · активная поездка'
+                            : smartWindow
+                              ? 'Дима · смарт-уведомление'
+                              : wakePhase === 'command'
+                                ? wakeLabel
+                                : speech.speaking
+                                  ? 'Дима · озвучиваю результат'
+                                  : 'Скажите «Дима»',
               onToggle: () => {
+                if (yandexMode) {
+                  startListening()
+                  return
+                }
                 const wasEnabled =
                   speechSettings.enabled && speechSettings.voiceControl && speechSettings.wakeWordEnabled
                 setSpeechSettings({

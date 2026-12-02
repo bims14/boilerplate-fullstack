@@ -62,6 +62,30 @@ it('shows the submitted bid on the waiting screen and can return to the feed', (
   fireEvent.click(dialog.getByRole('button', { name: 'Закрыть предложение' }))
   expect(dispatch).toHaveBeenCalledWith({ type: 'close' })
 })
+it('shows the actual Yandex connection without changing the assistant text', () => {
+  const state = initialPhone()
+  const voice = voiceState()
+  const { rerender } = render(
+    <Phone state={state} dispatch={vi.fn()} voice={{ ...voice, connectionStatus: 'idle' }} />,
+  )
+  const status = screen.getByRole('button', { name: 'Говорить' })
+  expect(status).not.toHaveClass('engaged')
+  expect(status).toHaveTextContent('Voice AssistantНажмите, чтобы говорить')
+  rerender(<Phone state={state} dispatch={vi.fn()} voice={{ ...voice, connectionStatus: 'connecting' }} />)
+  expect(status).not.toHaveClass('engaged')
+  expect(status).toHaveAttribute('aria-busy', 'true')
+  rerender(<Phone state={state} dispatch={vi.fn()} voice={{ ...voice, connectionStatus: 'listening' }} />)
+  expect(status).toHaveClass('engaged')
+  expect(status).toHaveTextContent('Voice AssistantНажмите, чтобы говорить')
+  rerender(
+    <Phone
+      state={state}
+      dispatch={vi.fn()}
+      voice={{ ...voice, connectionStatus: 'idle', listening: true }}
+    />,
+  )
+  expect(status).not.toHaveClass('engaged')
+})
 it('offers three percentage bids and rounds a custom price to tens', () => {
   const initial = initialPhone(),
     dispatch = vi.fn()
@@ -72,6 +96,12 @@ it('offers three percentage bids and rounds a custom price to tens', () => {
     fireEvent.click(dialog.getByRole('button', { name: `${price} ₽` }))
     expect(dispatch).toHaveBeenLastCalledWith({ type: 'bid', id: state.modalId, price })
   }
+  expect(dialog.getByRole('button', { name: '380 ₽' })).toBeInTheDocument()
+  expect(dialog.queryByText('Рыночная оценка недоступна')).not.toBeInTheDocument()
+  fireEvent.click(dialog.getByRole('button', { name: 'Как рассчитана цена' }))
+  expect(dialog.getByText('Рыночная оценка недоступна')).toBeInTheDocument()
+  fireEvent.click(dialog.getByRole('button', { name: 'Как рассчитана цена' }))
+  expect(dialog.queryByText('Рыночная оценка недоступна')).not.toBeInTheDocument()
   expect(dialog.queryByLabelText('Своя цена, ₽')).not.toBeInTheDocument()
   fireEvent.click(dialog.getByRole('button', { name: 'Редактировать цену' }))
   fireEvent.change(dialog.getByLabelText('Своя цена, ₽'), { target: { value: '271' } })
@@ -103,6 +133,7 @@ it('shows the calculated fare and waits for confirmation after filling it in', (
   const dispatch = vi.fn()
   render(<Phone state={state} dispatch={dispatch} />)
   const dialog = within(screen.getByRole('dialog'))
+  fireEvent.click(dialog.getByRole('button', { name: 'Как рассчитана цена' }))
   expect(dialog.getByText('Ориентир встречной цены · 210 ₽')).toBeInTheDocument()
   expect(dialog.getByText(/Подача 1,9 мин \+ поездка 11,1 мин/)).toBeInTheDocument()
   fireEvent.click(dialog.getByRole('button', { name: 'Подставить 210 ₽' }))
