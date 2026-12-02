@@ -280,11 +280,11 @@ it('simulates a passenger accepting a voice bid while the order stream is paused
   expect(screen.getByRole('dialog')).toBeInTheDocument()
   expect(screen.getByText('Пассажир рассматривает цену')).toBeInTheDocument()
   expect(screen.getByText('Заказ #1-1003 · ставка 280 ₽')).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Завершить демо-поездку' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Завершить поездку' })).not.toBeInTheDocument()
   act(() => vi.advanceTimersByTime(3000))
   expect(screen.queryByText('Пассажир рассматривает цену')).not.toBeInTheDocument()
   expect(screen.getByText('Пассажир согласовал 280 ₽ вместо 250 ₽')).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Завершить демо-поездку' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Завершить поездку' }))
   const phone = within(screen.getByRole('region', { name: 'Эмулятор телефона' }))
   fireEvent.click(phone.getByRole('button', { name: 'Доходы' }))
   expect(phone.getByRole('heading', { name: 'Доход за смену' })).toBeInTheDocument()
@@ -329,7 +329,9 @@ it('keeps the sampled passenger delay when settings change and leaves the dialog
   fireEvent.change(screen.getByLabelText('Ответ пассажира: максимум, с'), { target: { value: '1' } })
   rerender(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(2999))
-  expect(screen.getByText('Пассажир рассматривает 300 ₽')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: /Заказ #/ })).toHaveTextContent(
+    'Предлагаем вашу цену300 ₽.Ожидайте ответа',
+  )
   act(() => vi.advanceTimersByTime(1))
   expect(screen.getByText('Пассажир согласовал 300 ₽ вместо 250 ₽')).toBeInTheDocument()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -346,7 +348,9 @@ it('targets the explicit feed number instead of a different selected order and r
   fireEvent.change(input, { target: { value: 'повысь на 50 рублей на первый заказ' } })
   fireEvent.submit(input.closest('form')!)
   expect(screen.getByRole('heading', { name: 'Заказ #1-1001' })).toBeInTheDocument()
-  expect(screen.getByText('Пассажир рассматривает 300 ₽')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: /Заказ #/ })).toHaveTextContent(
+    'Предлагаем вашу цену300 ₽.Ожидайте ответа',
+  )
   unmount()
 })
 it('activates feed commands with the code word and selects or bids on the first order', () => {
@@ -370,7 +374,9 @@ it('activates feed commands with the code word and selects or bids on the first 
   expect(screen.getByRole('heading', { name: 'Заказ #1-1001' })).toBeInTheDocument()
   act(() => recognition.callback?.('дима повысь на 50 рублей на первый заказ'))
   expect(screen.getByRole('dialog')).toBeInTheDocument()
-  expect(screen.getByText('Пассажир рассматривает 300 ₽')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: /Заказ #/ })).toHaveTextContent(
+    'Предлагаем вашу цену300 ₽.Ожидайте ответа',
+  )
   unmount()
 })
 it('starts a follow-up window after selecting an order without waiting ten seconds', () => {
@@ -396,7 +402,9 @@ it('starts a follow-up window after selecting an order without waiting ten secon
   expect(screen.getByRole('heading', { name: 'Заказ #1-1002' })).toBeInTheDocument()
   act(() => recognition.callback?.('повысь на 50 рублей'))
   act(() => vi.advanceTimersByTime(650))
-  expect(screen.getByText('Пассажир рассматривает 460 ₽')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: /Заказ #/ })).toHaveTextContent(
+    'Предлагаем вашу цену460 ₽.Ожидайте ответа',
+  )
   unmount()
 })
 it.each(['возьми первый заказ', 'прими первый заказ', 'повысь на 50 первый заказ'])(
@@ -414,11 +422,13 @@ it.each(['возьми первый заказ', 'прими первый зак
     expect(phone.getByText('Слушаю')).toBeInTheDocument()
     act(() => recognition.callback?.(command))
     if (command.startsWith('повысь')) {
-      expect(phone.getByText('Пассажир рассматривает 300 ₽')).toBeInTheDocument()
+      expect(phone.getByRole('heading', { name: /Заказ #/ })).toHaveTextContent(
+        'Предлагаем вашу цену300 ₽.Ожидайте ответа',
+      )
       expect(phone.getByRole('heading', { name: 'Заказ #1-1001' })).toBeInTheDocument()
     } else {
       expect(phone.getByText('Заказ #1-1001 · 250 ₽')).toBeInTheDocument()
-      expect(phone.getByRole('button', { name: 'Завершить демо-поездку' })).toBeInTheDocument()
+      expect(phone.getByRole('button', { name: 'Завершить поездку' })).toBeInTheDocument()
     }
     unmount()
   },
@@ -442,7 +452,9 @@ it('wakes on Dima and accepts a transcript with the increase verb missing', () =
   act(() => recognition.callback?.('дима'))
   expect(screen.getAllByText('Жду команду · 5 с')[0]).toBeInTheDocument()
   act(() => recognition.callback?.('на 50 руб первый заказ'))
-  expect(screen.getByText('Пассажир рассматривает 300 ₽')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: /Заказ #/ })).toHaveTextContent(
+    'Предлагаем вашу цену300 ₽.Ожидайте ответа',
+  )
   rerender(<VoiceTestPage logsPage />)
   expect(screen.getByText('Кодовое слово распознано; жду начало команды до 5 секунд.')).toBeInTheDocument()
   unmount()
@@ -514,7 +526,9 @@ it('assembles a fragmented voice increase without reporting incomplete words as 
   act(() => vi.advanceTimersByTime(300))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   act(() => recognition.callback?.('первый заказ'))
-  expect(screen.getByText('Пассажир рассматривает 300 ₽')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: /Заказ #/ })).toHaveTextContent(
+    'Предлагаем вашу цену300 ₽.Ожидайте ответа',
+  )
   rerender(<VoiceTestPage logsPage />)
   expect(screen.queryByText(/Не распознано/)).not.toBeInTheDocument()
   expect(screen.getAllByText('Фрагмент голосовой команды.')).toHaveLength(3)
@@ -539,7 +553,9 @@ it.each(['Дима Повысь первый заказ на 50 руб', 'Дим
     const { unmount } = render(<VoiceTestPage />)
     act(() => vi.advanceTimersByTime(1))
     act(() => recognition.callback?.(transcript))
-    expect(screen.getByText('Пассажир рассматривает 300 ₽')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Заказ #/ })).toHaveTextContent(
+      'Предлагаем вашу цену300 ₽.Ожидайте ответа',
+    )
     expect(screen.getByRole('heading', { name: 'Заказ #1-1001' })).toBeInTheDocument()
     unmount()
   },
@@ -596,7 +612,9 @@ it.each([
   const input = screen.getByRole('textbox', { name: 'Команда для телефона' })
   fireEvent.change(input, { target: { value: text } })
   fireEvent.submit(input.closest('form')!)
-  expect(screen.getByText(`Пассажир рассматривает ${price} ₽`)).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: `Заказ #${orderId}` })).toHaveTextContent(
+    `Предлагаем вашу цену${price} ₽.Ожидайте ответа`,
+  )
   expect(screen.getByRole('heading', { name: `Заказ #${orderId}` })).toBeInTheDocument()
   expect(fetcher).not.toHaveBeenCalled()
 })

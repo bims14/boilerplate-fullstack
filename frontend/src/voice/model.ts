@@ -442,6 +442,7 @@ export type PhoneAction =
   | { type: 'bid'; id: string; price: number; bidDelayRoll?: number }
   | { type: 'bid-result'; id: string; generation: number; attempt: number; roll: number }
   | { type: 'complete' }
+  | { type: 'cancel-trip'; id: string }
   | { type: 'reset' }
   | { type: 'settings'; settings: Partial<PhoneSettings> }
   | { type: 'tab'; tab: PhoneState['tab'] }
@@ -613,8 +614,12 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
   if (a.type === 'toggle') s.running = !s.running
   if (a.type === 'tab') s.tab = a.tab
   if (a.type === 'inject' && s.historyFrame === undefined) add(s, a.kind)
-  if (a.type === 'next-market-frame' && s.historyFrame !== undefined && !s.activeId &&
-      !s.orders.some((o) => o.status === 'bid')) {
+  if (
+    a.type === 'next-market-frame' &&
+    s.historyFrame !== undefined &&
+    !s.activeId &&
+    !s.orders.some((o) => o.status === 'bid')
+  ) {
     const next = marketReplay[s.historyFrame + 1]
     if (next) {
       s.time = next.at
@@ -644,6 +649,19 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
       a.id,
     )
   if (a.type === 'complete') finish(s)
+  if (a.type === 'cancel-trip' && s.activeId === a.id) {
+    const order = s.orders.find((o) => o.id === a.id && o.status === 'accepted')
+    if (order) {
+      order.status = 'skipped'
+      s.activeId = undefined
+      s.phase = 'idle'
+      s.until = 0
+      s.modalId = undefined
+      s.modalUntil = undefined
+      s.modalReason = undefined
+      log(s, 'action', `Поездка по заказу #${order.id} отменена.`, order.id)
+    }
+  }
   if (a.type === 'tick') {
     if (a.holdOffer && s.modalUntil !== undefined) s.modalUntil++
     s.time++
@@ -653,7 +671,12 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
       if (s.phase === 'pickup') {
         s.phase = 'trip'
         s.until = s.time + o.tripMin * 60
-        log(s, 'action', o.market === undefined ? 'Посылка получена, едем к получателю' : 'Поездка началась', o.id)
+        log(
+          s,
+          'action',
+          o.market === undefined ? 'Посылка получена, едем к получателю' : 'Поездка началась',
+          o.id,
+        )
       } else finish(s)
     }
     if (s.historyFrame !== undefined) {

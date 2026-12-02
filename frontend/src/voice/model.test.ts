@@ -10,6 +10,22 @@ import {
 } from './model'
 import { describeOrder, describeSmartOrder, parseFastCommand, speechDefaults } from './speech'
 
+it('cancels only the current trip without counting it as a paid ride', () => {
+  const initial = initialPhone()
+  const accepted = phoneReducer(initial, { type: 'accept', id: initial.orders[0].id })
+  const stale = phoneReducer(accepted, { type: 'cancel-trip', id: initial.orders[1].id })
+  expect(stale.activeId).toBe(accepted.activeId)
+  const cancelled = phoneReducer(accepted, { type: 'cancel-trip', id: accepted.activeId! })
+  expect(cancelled.activeId).toBeUndefined()
+  expect(cancelled.phase).toBe('idle')
+  expect(cancelled.until).toBe(0)
+  expect(cancelled.orders[0].status).toBe('skipped')
+  expect(cancelled.gross).toBe(accepted.gross)
+  expect(cancelled.rides).toBe(accepted.rides)
+  expect(accepted.orders[0].status).toBe('accepted')
+  expect(phoneReducer(cancelled, { type: 'complete' }).gross).toBe(accepted.gross)
+})
+
 it('uses the market range for bidding and current costs and alternatives for the decision', () => {
   const state = initialPhone(0, true)
   const order = state.orders[0]

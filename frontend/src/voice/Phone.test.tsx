@@ -19,8 +19,8 @@ it('filters by pickup distance and labels pickup separately from trip length', (
   render(<Phone state={state} dispatch={vi.fn()} />)
   expect(screen.queryByRole('button', { name: 'Открыть заказ 1-1001' })).not.toBeInTheDocument()
   const card = within(screen.getByRole('button', { name: 'Открыть заказ 1-1002' }))
-  expect(card.getByText('Подача 0,7 км')).toBeInTheDocument()
-  expect(card.getByText('Поездка 3,2 км')).toBeInTheDocument()
+  expect(card.getByLabelText('Подача 0,7 км')).toBeInTheDocument()
+  expect(card.getByLabelText('Поездка 3,2 км')).toBeInTheDocument()
 })
 it('switches between all four assistant states with working controls', () => {
   const state = initialPhone(),
@@ -39,11 +39,28 @@ it('switches between all four assistant states with working controls', () => {
   expect(screen.getByText('Слушаю')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
   expect(voice.onCancel).toHaveBeenCalledOnce()
+  rerender(<Phone state={state} dispatch={dispatch} voice={{ ...voice, processing: true }} />)
+  expect(screen.getByText('Проверяю заказы')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+  expect(voice.onCancel).toHaveBeenCalledTimes(2)
   rerender(<Phone state={state} dispatch={dispatch} voice={{ ...voice, speaking: true }} />)
-  expect(screen.getByText('Отвечаю')).toBeInTheDocument()
+  expect(screen.getByText(/Рекомендация/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Открыть заказ' }))
   expect(voice.onStopSpeaking).toHaveBeenCalledOnce()
   expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: state.focusId })
+})
+it('shows the submitted bid on the waiting screen and can return to the feed', () => {
+  const initial = initialPhone()
+  const state = phoneReducer(initial, { type: 'bid', id: initial.orders[0].id, price: 300 })
+  const dispatch = vi.fn()
+  render(<Phone state={state} dispatch={dispatch} />)
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByRole('heading', { name: `Заказ #${initial.orders[0].id}` })).toHaveTextContent(
+    'Предлагаем вашу цену300 ₽.Ожидайте ответа',
+  )
+  expect(dialog.queryByRole('button', { name: /Принять за/ })).not.toBeInTheDocument()
+  fireEvent.click(dialog.getByRole('button', { name: 'Закрыть предложение' }))
+  expect(dispatch).toHaveBeenCalledWith({ type: 'close' })
 })
 it('offers three percentage bids and rounds a custom price to tens', () => {
   const initial = initialPhone(),
@@ -98,4 +115,32 @@ it('rounds percentages upward to tens without floating point drift', () => {
   expect(quickBidPrices(250)).toEqual([270, 280, 300])
   expect(quickBidPrices(410)).toEqual([440, 460, 500])
   expect(roundFare(300.00000000001)).toBe(300)
+})
+it('opens the active trip screen with the route, contacts, completion and cancellation controls', () => {
+  const initial = initialPhone()
+  const state = phoneReducer(initial, { type: 'accept', id: initial.orders[0].id })
+  const order = state.orders[0]
+  const dispatch = vi.fn()
+  render(<Phone state={state} dispatch={dispatch} />)
+  const trip = within(screen.getByRole('region', { name: `Поездка · заказ #${order.id}` }))
+  expect(screen.queryByRole('navigation', { name: 'Навигация телефона' })).not.toBeInTheDocument()
+  expect(trip.getByRole('link', { name: 'Навигатор' })).toHaveAttribute(
+    'href',
+    `https://yandex.ru/maps/?rtext=${encodeURIComponent(order.from)}~${encodeURIComponent(order.to)}&rtt=auto`,
+  )
+  fireEvent.click(trip.getByRole('button', { name: 'Написать пассажиру' }))
+  expect(screen.getByRole('dialog', { name: 'Сообщение пассажиру' })).toHaveTextContent(
+    'недоступны в демо-режиме',
+  )
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  fireEvent.click(trip.getByRole('button', { name: 'Позвонить пассажиру' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Вернуться к поездке' }))
+  fireEvent.click(trip.getByRole('button', { name: 'Помощь в поездке' }))
+  expect(screen.getByRole('dialog', { name: 'Помощь в поездке' })).toHaveTextContent(order.id)
+  fireEvent.click(screen.getByRole('button', { name: 'Вернуться к поездке' }))
+  fireEvent.click(trip.getByRole('button', { name: 'Завершить поездку' }))
+  expect(dispatch).toHaveBeenLastCalledWith({ type: 'complete' })
+  fireEvent.click(trip.getByRole('button', { name: 'Отменить поездку' }))
+  expect(dispatch).toHaveBeenLastCalledWith({ type: 'cancel-trip', id: order.id })
 })
