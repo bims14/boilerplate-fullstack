@@ -552,19 +552,25 @@ export function Phone({
   const isFeed = s.tab === 'feed' || s.tab === 'priority'
   const connected = voice?.connectionStatus === undefined || voice.connectionStatus === 'listening'
   const enabled = Boolean(voice?.enabled && connected)
+  const disconnected = voice?.connectionStatus === 'idle' && Boolean(voice.error)
+  const connecting = voice?.connectionStatus === 'connecting'
   const recommendation = sorted.find((order) => order.id === s.modalId && s.modalReason === 'profitable')
   const listening = enabled && voice?.listening
   const evaluating = enabled && voice?.processing && !listening
   const answering = Boolean(voice?.speaking && !modal)
-  const assistantState = listening
-    ? 'listening'
-    : evaluating
-      ? 'evaluating'
-      : recommendation
-        ? 'recommending'
-        : answering
-          ? 'replying'
-          : 'idle'
+  const assistantState = disconnected
+    ? 'disconnected'
+    : connecting
+      ? 'connecting'
+      : listening
+        ? 'listening'
+        : evaluating
+          ? 'evaluating'
+          : recommendation
+            ? 'recommending'
+            : answering
+              ? 'replying'
+              : 'idle'
   const highlightedId =
     assistantState === 'recommending' || assistantState === 'evaluating' ? recommendation?.id : undefined
   const activeAssistant = assistantState !== 'idle' || (enabled && voice?.connectionStatus === 'listening')
@@ -595,7 +601,9 @@ export function Phone({
           </span>
         </div>
         <div className="phone-app">
-          {voice?.connectionStatus !== undefined &&
+          {active &&
+            isFeed &&
+            voice?.connectionStatus !== undefined &&
             voice.connectionStatus !== 'listening' &&
             (voice.error || voice.connectionStatus === 'connecting') && (
               <div
@@ -628,19 +636,21 @@ export function Phone({
                   <DesignIcon name="menu" />
                 </a>
                 <button
-                  className={`phone-assistant-status ${activeAssistant ? 'engaged' : ''}`}
+                  className={`phone-assistant-status ${activeAssistant ? 'engaged' : ''} ${disconnected ? 'disconnected' : ''}`}
                   data-assistant-state={assistantState}
                   data-connection-status={voice?.connectionStatus}
                   aria-busy={voice?.connectionStatus === 'connecting' || assistantState === 'evaluating'}
                   aria-label={
                     voice?.connectionStatus === 'idle'
                       ? 'Подключить Яндекс'
-                      : assistantState === 'recommending'
-                        ? 'Открыть рекомендованный заказ'
-                        : 'Говорить'
+                      : connecting
+                        ? 'Подключаю Яндекс'
+                        : assistantState === 'recommending'
+                          ? 'Открыть рекомендованный заказ'
+                          : 'Говорить'
                   }
                   title={voice?.label}
-                  disabled={Boolean(voice && !voice.supported)}
+                  disabled={connecting || Boolean(voice && !voice.supported)}
                   onClick={() => {
                     if (voice?.connectionStatus === 'idle') {
                       voice.onToggle()
@@ -654,7 +664,17 @@ export function Phone({
                     else voice?.onToggle()
                   }}
                 >
-                  {assistantState === 'evaluating' ? (
+                  {disconnected ? (
+                    <span role="status">
+                      <strong>Яндекс отключён</strong>
+                      <small>Нажмите, чтобы подключить</small>
+                    </span>
+                  ) : connecting ? (
+                    <span role="status">
+                      <strong>Подключаю Яндекс…</strong>
+                      <small>Подождите немного</small>
+                    </span>
+                  ) : assistantState === 'evaluating' ? (
                     <>
                       <span className="phone-spinner-slot" aria-hidden="true">
                         <span className="phone-spinner-scale">

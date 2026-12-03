@@ -1919,3 +1919,8 @@
   color: #687260;
   font-size: 10px;
 }
+
+.phone-assistant-status.disconnected {
+  background: #fff0dc;
+  color: #704500;
+}

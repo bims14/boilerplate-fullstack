@@ -73,7 +73,8 @@ it('shows the actual Yandex connection without changing the assistant text', () 
   expect(status).not.toHaveClass('engaged')
   expect(status).toHaveTextContent('Voice AssistantНажмите, чтобы говорить')
   rerender(<Phone state={state} dispatch={vi.fn()} voice={{ ...voice, connectionStatus: 'connecting' }} />)
-  expect(status).not.toHaveClass('engaged')
+  expect(status).toHaveClass('engaged')
+  expect(status).toHaveTextContent('Подключаю Яндекс')
   expect(status).toHaveAttribute('aria-busy', 'true')
   rerender(<Phone state={state} dispatch={vi.fn()} voice={{ ...voice, connectionStatus: 'listening' }} />)
   expect(status).toHaveClass('engaged')
@@ -216,7 +217,7 @@ it('does not present a generic reply as a recommendation for an unrelated focuse
   expect(screen.queryByRole('article', { name: /рекомендован Димой/ })).not.toBeInTheDocument()
 })
 
-it('shows a clickable reconnect notice above the phone content after Yandex disconnects', () => {
+it('shows the disconnected state inside the assistant header and reconnects on click', () => {
   const voice = {
     ...voiceState(),
     connectionStatus: 'idle' as const,
@@ -224,16 +225,16 @@ it('shows a clickable reconnect notice above the phone content after Yandex disc
     error: 'Сессия Яндекса завершена.',
   }
   const { rerender } = render(<Phone state={initialPhone()} dispatch={vi.fn()} voice={voice} />)
-  const notice = screen.getByRole('button', { name: /Яндекс отключён/ }).parentElement!
-  fireEvent.click(within(notice).getByRole('button', { name: /Яндекс отключён/ }))
+  const status = screen.getByRole('button', { name: 'Подключить Яндекс' })
+  expect(status).toHaveClass('phone-assistant-status', 'engaged', 'disconnected')
+  expect(status).toHaveTextContent('Яндекс отключён')
+  expect(status).toHaveTextContent('Нажмите, чтобы подключить')
+  fireEvent.click(status)
   expect(voice.onToggle).toHaveBeenCalledOnce()
-  fireEvent.click(screen.getByRole('button', { name: 'Подключить Яндекс' }))
-  expect(voice.onToggle).toHaveBeenCalledTimes(2)
   rerender(
     <Phone state={initialPhone()} dispatch={vi.fn()} voice={{ ...voice, connectionStatus: 'connecting' }} />,
   )
-  expect(screen.queryByText('Яндекс отключён')).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: /Подключаю Яндекс/ })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Подключаю Яндекс' })).toBeDisabled()
   rerender(
     <Phone
       state={initialPhone()}
@@ -241,5 +242,6 @@ it('shows a clickable reconnect notice above the phone content after Yandex disc
       voice={{ ...voice, connectionStatus: 'listening', error: '' }}
     />,
   )
-  expect(screen.queryByText('Яндекс отключён')).not.toBeInTheDocument()
+  expect(status).not.toHaveClass('disconnected')
+  expect(status).not.toHaveTextContent('Яндекс отключён')
 })

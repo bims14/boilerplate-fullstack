@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { VoiceTestPage } from './App'
 import { speechDefaults } from './speech'
+import { importVoiceScenarios, type VoiceScenario } from './importScenario'
 
 const yandex = vi.hoisted(() => ({
   status: 'idle' as 'idle' | 'connecting' | 'listening',
@@ -55,11 +56,29 @@ vi.mock('./useRecognition', () => ({
 }))
 vi.mock('./useSpeech', () => ({ useSpeech: () => yandex.speech }))
 
+function shortScenario() {
+  return importVoiceScenarios({
+    'orders.csv':
+      'order_id,created_ts,from_zone,to_zone,trip_distance_m,trip_duration_s,passenger_price,cancel_ts\nsoon,2025-12-01 00:00:00,1,2,1000,120,900,',
+    'feed_snapshots.csv':
+      'shift_id,driver_id,ts,driver_zone,order_ids,pickup_m\n1,1,2025-12-01 00:00:00,1,soon,1000\n1,1,2025-12-01 00:00:02,1,,',
+    'smart_notifications.csv':
+      'shift_id,driver_id,order_id,sent_ts,price,pickup_m\n1,1,soon,2025-12-01 00:00:00,900,1000',
+  })[0]
+}
+vi.mock('./ScenarioUpload', () => ({
+  ScenarioUpload: ({ onLoad }: { onLoad: (scenario: VoiceScenario) => void }) => (
+    <button onClick={() => onLoad(shortScenario())}>Загрузить короткий сценарий</button>
+  ),
+}))
+
 afterEach(() => {
   localStorage.clear()
   yandex.status = 'idle'
   yandex.processing = false
   yandex.inputSpeaking = false
+  yandex.speech.speaking = false
+  vi.useRealTimers()
   vi.clearAllMocks()
 })
 
@@ -82,8 +101,8 @@ it('connects and disconnects Yandex from the phone and reflects provider readine
   expect(yandex.connect).toHaveBeenCalledOnce()
   yandex.status = 'connecting'
   rerender(<VoiceTestPage />)
-  expect(phone.getByRole('button', { name: 'Говорить' })).toHaveAttribute('aria-busy', 'true')
-  expect(phone.getByRole('button', { name: 'Говорить' })).not.toHaveClass('engaged')
+  expect(phone.getByRole('button', { name: 'Подключаю Яндекс' })).toHaveAttribute('aria-busy', 'true')
+  expect(phone.getByRole('button', { name: 'Подключаю Яндекс' })).toHaveClass('engaged')
   fireEvent.click(phone.getByRole('button', { name: 'Дима: голосовое управление лентой' }))
   expect(yandex.disconnect).toHaveBeenCalledOnce()
   yandex.status = 'listening'
@@ -186,4 +205,35 @@ it('keeps nearby notifications silent through feed updates and expiry when the e
   expect(yandex.disconnect).not.toHaveBeenCalled()
   unmount()
   vi.useRealTimers()
+})
+
+it('silently loads CSV replay and holds the recommended order until the driver decides', () => {
+  vi.useFakeTimers()
+  localStorage.setItem(
+    'drivee.speech.v1',
+    JSON.stringify({ ...speechDefaults, engine: 'yandex', enabled: true }),
+  )
+  yandex.status = 'listening'
+  const { rerender, unmount } = render(<VoiceTestPage />)
+  fireEvent.click(screen.getByRole('button', { name: 'Загрузить короткий сценарий' }))
+  expect(yandex.speech.speak).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Запустить поток' }))
+  act(() => vi.advanceTimersByTime(1000))
+  expect(yandex.speakOffer).toHaveBeenCalledOnce()
+  expect(screen.getByText('Дима рекомендует этот заказ')).toBeInTheDocument()
+  const clock = document.querySelector('.voice-test-clock')!
+  const before = clock.textContent
+  yandex.inputSpeaking = true
+  rerender(<VoiceTestPage />)
+  for (let i = 0; i < 20; i++) act(() => vi.advanceTimersByTime(1000))
+  expect(clock.textContent).toBe(before)
+  expect(clock).toHaveTextContent('время сценария на паузе')
+  expect(screen.getByText('Дима рекомендует этот заказ')).toBeInTheDocument()
+  yandex.inputSpeaking = false
+  rerender(<VoiceTestPage />)
+  fireEvent.click(screen.getByRole('button', { name: /^Пропусти$/ }))
+  act(() => vi.advanceTimersByTime(1000))
+  expect(clock.textContent).not.toBe(before)
+  expect(screen.queryByText('Дима рекомендует этот заказ')).not.toBeInTheDocument()
+  unmount()
 })

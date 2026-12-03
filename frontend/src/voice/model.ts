@@ -516,7 +516,7 @@ export type PhoneAction =
   | { type: 'toggle' }
   | { type: 'source'; historical: boolean }
   | { type: 'next-market-frame' }
-  | { type: 'tick'; holdOffer?: boolean }
+  | { type: 'tick'; holdOffer?: boolean; pauseScenario?: boolean }
   | { type: 'inject'; kind: 'next' | 'great' | 'nearby' }
   | { type: 'select'; id: string }
   | { type: 'close'; id?: string; generation?: number; automatic?: boolean }
@@ -639,6 +639,18 @@ function finish(s: PhoneState) {
   log(s, 'action', `Заказ #${o.id} завершён · +${o.price} ₽`, o.id)
 }
 export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
+  // Interactive CSV replay pauses its clock, rather than extending an expired
+  // order lease or applying a spoken decision to a different snapshot.
+  if (
+    a.type === 'tick' &&
+    a.pauseScenario &&
+    state.scenario &&
+    state.modalUntil !== undefined &&
+    !state.activeId &&
+    state.orders.some((o) => o.id === state.modalId && o.status === 'feed' && o.expires > state.time)
+  )
+    return state
+
   if (a.type === 'load-scenario' || (a.type === 'reset' && state.scenario)) {
     const scenario = a.type === 'load-scenario' ? a.scenario : state.scenario!
     const fresh = initialPhone(state.generation + 1)
@@ -652,8 +664,10 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
     fresh.tab = 'priority'
     log(
       fresh,
-      'action',
+      'diagnostic',
       `Загружен сценарий: ${scenario.name}. ${scenario.orders.length} заказов, ${scenario.frames.length} снимков.`,
+      undefined,
+      { event: 'scenario_loaded', silent: true },
     )
     return fresh
   }
