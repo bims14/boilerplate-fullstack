@@ -145,7 +145,7 @@ it('listens to nearby smart offers only in automatic mode, not manually opened c
   vi.useRealTimers()
 })
 
-it('keeps a single dialog and announcement when several smart orders arrive together', () => {
+it('keeps a single recommendation in the feed while several profitable orders arrive', () => {
   localStorage.setItem(
     'drivee.speech.v1',
     JSON.stringify({ ...speechDefaults, engine: 'routerai', enabled: true, provider: 'browser' }),
@@ -153,26 +153,26 @@ it('keeps a single dialog and announcement when several smart orders arrive toge
   render(<VoiceTestPage />)
   const add = screen.getByRole('button', { name: 'Очень выгодный заказ' })
   fireEvent.click(add)
-  expect(screen.getAllByRole('dialog')).toHaveLength(1)
-  expect(screen.getByRole('heading', { name: 'Заказ #1-1003' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByText('Дима рекомендует этот заказ')).toBeInTheDocument()
   expect(voice.speak).toHaveBeenCalledTimes(1)
   fireEvent.click(add)
   fireEvent.click(screen.getByRole('button', { name: 'Заказ рядом' }))
-  expect(screen.getAllByRole('dialog')).toHaveLength(1)
-  expect(screen.getByRole('heading', { name: 'Заказ #1-1003' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getAllByText('Дима рекомендует этот заказ')).toHaveLength(1)
   expect(voice.speak).toHaveBeenCalledTimes(1)
   const stopped = voice.stop.mock.calls.length
-  fireEvent.click(screen.getByRole('button', { name: 'Пропустить заказ' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Пропусти' }))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(voice.stop.mock.calls.length).toBeGreaterThan(stopped)
   expect(voice.speak).toHaveBeenCalledTimes(2)
   expect(screen.getByRole('button', { name: 'Открыть заказ 1-1004' })).toBeInTheDocument()
   fireEvent.click(add)
-  expect(screen.getByRole('heading', { name: 'Заказ #1-1006' })).toBeInTheDocument()
+  expect(screen.getByText('Дима рекомендует этот заказ')).toBeInTheDocument()
   expect(voice.speak).toHaveBeenCalledTimes(3)
 })
 
-it('announces a smart notification before listening, with no duplicate announcements from incoming orders', () => {
+it('keeps an unprofitable nearby popup silent while listening for a decision', () => {
   vi.useFakeTimers()
   localStorage.setItem(
     'drivee.speech.v1',
@@ -185,19 +185,13 @@ it('announces a smart notification before listening, with no duplicate announcem
       bargeIn: false,
     }),
   )
-  let done!: () => void
-  voice.speak.mockImplementationOnce((_text, _settings, onFinished) => {
-    done = onFinished!
-  })
   const { unmount } = render(<VoiceTestPage />)
   fireEvent.click(screen.getByRole('button', { name: 'Заказ рядом' }))
   act(() => vi.advanceTimersByTime(1000))
-  expect(voice.speak).toHaveBeenCalledTimes(1)
-  expect(recognition.callback).toBeUndefined()
-  expect(screen.getByText('Озвучиваю смарт-уведомление…')).toBeInTheDocument()
+  expect(voice.speak).not.toHaveBeenCalled()
+  expect(recognition.callback).toBeTypeOf('function')
   fireEvent.click(screen.getByRole('button', { name: 'Очень выгодный заказ' }))
-  expect(voice.speak).toHaveBeenCalledTimes(1)
-  act(() => done())
+  expect(voice.speak).not.toHaveBeenCalled()
   act(() => vi.advanceTimersByTime(250))
   expect(recognition.callback).toBeTypeOf('function')
   act(() => recognition.callback?.('принимай'))

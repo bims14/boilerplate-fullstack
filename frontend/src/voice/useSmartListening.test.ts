@@ -180,3 +180,37 @@ it('listens during the announcement, ducks on interim speech and cancels audio o
   expect(onCommand).toHaveBeenCalledOnce()
   unmount()
 })
+
+it('keeps a recommendation listening beyond the popup timeout without repeating its announcement', () => {
+  let callback: ((text: string) => void) | undefined
+  const announce = vi.fn((done: () => void) => done()),
+    onTimeout = vi.fn(),
+    onCommand = vi.fn(() => true)
+  const recognition = {
+    supported: true,
+    status: 'idle',
+    error: '',
+    interim: '',
+    start: vi.fn((f: (text: string) => void) => {
+      callback = f
+    }),
+    stop: vi.fn(),
+  } as ReturnType<typeof useRecognition>
+  const s = renderHook(() =>
+    useSmartListening({
+      session: 'recommendation:1',
+      recognition,
+      announce,
+      onCommand,
+      onTimeout,
+      stopSpeech: vi.fn(),
+      waitForDecision: true,
+    }),
+  )
+  act(() => vi.advanceTimersByTime(60000))
+  expect(announce).toHaveBeenCalledOnce()
+  expect(onTimeout).not.toHaveBeenCalled()
+  act(() => callback?.('бери'))
+  expect(onCommand).toHaveBeenCalledOnce()
+  s.unmount()
+})

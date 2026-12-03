@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import {
   Clock3,
   ScrollText,
@@ -21,9 +21,17 @@ import {
   loadPricingPreferences,
   pricingPreferencesKey,
   rankedOrders,
+  recordedOrders,
   type PhoneAction,
+  type PhoneOrder,
 } from './model'
-import { downloadVoiceLogs } from './exportLogs'
+import {
+  downloadSemifinalLog,
+  downloadVoiceLogs,
+  loadSemifinalLog,
+  saveSemifinalLog,
+  serializeSemifinalLog,
+} from './exportLogs'
 import { VoiceLogs } from './Logs'
 import { VoiceLatency } from './VoiceLatency'
 import { Phone } from './Phone'
@@ -35,9 +43,18 @@ import { DuplexVoice, type DuplexPhase, type VoiceDecision } from './DuplexVoice
 import { useSpeech } from './useSpeech'
 import { useYandexVoice } from './useYandexVoice'
 import { captureYandexBinding, executeYandexCommand, yandexVoiceContext } from './yandexCommands'
-import { canAnnounce, describeSmartOrder, loadSpeechSettings, parseFastCommand } from './speech'
+import {
+  canAnnounce,
+  canAnnounceOffer,
+  describeRecommendation,
+  describeSmartOrder,
+  loadSpeechSettings,
+  parseFastCommand,
+} from './speech'
 import { VoiceSettings } from './Settings'
 import { marketReplay } from './marketReplay.generated'
+import { ScenarioUpload } from './ScenarioUpload'
+import { conciseSpeech, type SpeechPlaybackOptions } from './voiceDelivery'
 import type { CommandIntent } from '../sandbox/engine'
 import './voice.css'
 import './phone.css'
@@ -57,6 +74,18 @@ export function VoiceTestPage({
     [text, setText] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
+  const [backupLog, setBackupLog] = useState(loadSemifinalLog)
+  const { scenario, scenarioStartedAt, contestSpeech } = state
+  const semifinalCsv = useMemo(
+    () => serializeSemifinalLog({ scenario, scenarioStartedAt, contestSpeech }),
+    [scenario, scenarioStartedAt, contestSpeech],
+  )
+  useEffect(() => {
+    if (semifinalCsv) {
+      saveSemifinalLog(semifinalCsv)
+      setBackupLog(semifinalCsv)
+    }
+  }, [semifinalCsv])
   const dispatch = useCallback((action: PhoneAction) => {
     if (action.type === 'bid' || (action.type === 'command' && action.intent.kind === 'bid'))
       reduce({ ...action, bidDelayRoll: Math.random() })
@@ -67,11 +96,12 @@ export function VoiceTestPage({
     [duplexPhase, setDuplexPhase] = useState<DuplexPhase>('idle')
   const browserRecognition = useRecognition()
   const yandexMode = speechSettings.engine === 'yandex'
+  const [yandexConnectRequested, setYandexConnectRequested] = useState(false)
   const feedRecognition = useVADRecognition(speechSettings, (details) =>
     dispatch({ type: 'diagnostic', text: 'Endpoint Detection в ленте.', details }),
   )
   const recognition = !yandexMode && speechSettings.wakeWordEnabled ? feedRecognition : browserRecognition
-  const routerSpeech = useSpeech()
+  const routerSpeech = useSpeech((text, details) => dispatch({ type: 'diagnostic', text, details }))
   const yandex = useYandexVoice({
     enabled:
       yandexMode && speechSettings.enabled && speechSettings.voiceControl && !settingsPage && !logsPage,
@@ -80,11 +110,38 @@ export function VoiceTestPage({
     onCommand: (text, binding, signal) =>
       executeYandexCommand(text, binding, signal, () => currentState.current, reduce),
     onDiagnostic: (text, details) => dispatch({ type: 'diagnostic', text, details }),
-    isOfferCurrent: (offer) => isCurrentVoiceOrder(offer.orderId, offer.generation, offer.revision),
+    isOfferCurrent: (offer) =>
+      isCurrentVoiceOrder(offer.orderId, offer.generation, offer.revision) &&
+      (offer.price === undefined ||
+        currentState.current.orders.some((o) => o.id === offer.orderId && o.price === offer.price)) &&
+      (!offer.profitable ||
+        currentState.current.orders.some(
+          (o) => o.id === offer.orderId && estimate(o, currentState.current.settings).tier !== 'ordinary',
+        )),
   })
   const speech = yandexMode ? yandex.speech : routerSpeech,
     request = useRef<AbortController | null>(null),
     pendingTiming = useRef<number | null>(null)
+  const connectYandex = yandex.connect
+  useEffect(() => {
+    if (!yandexConnectRequested) return
+    if (!yandexMode || settingsPage || logsPage) {
+      setYandexConnectRequested(false)
+      return
+    }
+    if (speechSettings.enabled && speechSettings.voiceControl) {
+      setYandexConnectRequested(false)
+      void connectYandex()
+    }
+  }, [
+    yandexConnectRequested,
+    yandexMode,
+    settingsPage,
+    logsPage,
+    speechSettings.enabled,
+    speechSettings.voiceControl,
+    connectYandex,
+  ])
   const speakYandexOffer = yandex.speakOffer
   const spoken = useRef(new Set<string>()),
     lastGeneration = useRef(state.generation)
@@ -167,6 +224,7 @@ export function VoiceTestPage({
     !state.activeId &&
     !pendingBid
   const legacySmartPhase = useSmartListening({
+    waitForDecision: state.modalReason === 'profitable',
     session:
       smartWindow && !speechSettings.bargeIn
         ? `${state.generation}:${state.modalId}:${current?.bidAttempt ?? 0}`
@@ -178,11 +236,7 @@ export function VoiceTestPage({
     echoCancellation: speechSettings.echoCancellation,
     duck: speech.duck,
     announce: (onFinished) => {
-      if (
-        !current ||
-        !canAnnounce(speechSettings, state) ||
-        (speechSettings.frequency === 'rare' && estimate(current, state.settings).tier !== 'great')
-      ) {
+      if (!current || !canAnnounceOffer(speechSettings, state, current)) {
         onFinished()
         return
       }
@@ -195,9 +249,14 @@ export function VoiceTestPage({
       void speech.speak(
         current.bidResult === 'rejected' && speechSettings.results
           ? `Пассажир отклонил ${current.bid} рублей. Можно предложить другую цену.`
-          : describeSmartOrder(current, speechSettings, state.modalReason === 'nearby'),
+          : describeSmartOrder(
+              current,
+              { ...speechSettings, shortAnnouncement: true },
+              state.modalReason === 'nearby',
+            ),
         speechSettings,
         onFinished,
+        offerPlayback(current),
       )
     },
     onCommand: (command) => {
@@ -222,7 +281,7 @@ export function VoiceTestPage({
   useLayoutEffect(() => {
     currentState.current = state
   })
-  function isCurrentVoiceOrder(orderId: string, generation: number, revision: number) {
+  const isCurrentVoiceOrder = useCallback((orderId: string, generation: number, revision: number) => {
     const s = currentState.current
     const order = s.orders.find((o) => o.id === orderId)
     return (
@@ -232,6 +291,7 @@ export function VoiceTestPage({
       s.time < s.modalUntil &&
       !s.activeId &&
       !s.orders.some((o) => o.status === 'bid') &&
+      (!s.scenario?.semifinal || (s.running && visibleOrders(s).some((o) => o.id === orderId))) &&
       Boolean(
         order &&
         order.status === 'feed' &&
@@ -240,7 +300,49 @@ export function VoiceTestPage({
         estimate(order, s.settings).fits,
       )
     )
-  }
+  }, [])
+  const offerPlayback = useCallback(
+    (order: PhoneOrder): SpeechPlaybackOptions => {
+      const score = estimate(order, state.settings)
+      const offer = {
+        orderId: order.id,
+        generation: state.generation,
+        revision: order.bidAttempt ?? 0,
+        profitable: score.tier !== 'ordinary',
+        price: order.price,
+        rate: score.rate,
+        profit: score.profit,
+      }
+      return {
+        offer,
+        isCurrent: () =>
+          isCurrentVoiceOrder(offer.orderId, offer.generation, offer.revision) &&
+          currentState.current.orders.some(
+            (o) =>
+              o.id === offer.orderId &&
+              o.price === offer.price &&
+              estimate(o, currentState.current.settings).tier !== 'ordinary',
+          ),
+      }
+    },
+    [state.settings, state.generation, isCurrentVoiceOrder],
+  )
+  const requestedPlayback = useCallback(
+    (orderId?: string): SpeechPlaybackOptions => {
+      const generation = state.generation
+      return {
+        detailed: true,
+        orderId,
+        generation,
+        isCurrent: orderId
+          ? () =>
+              currentState.current.generation === generation &&
+              visibleOrders(currentState.current).some((o) => o.id === orderId)
+          : undefined,
+      }
+    },
+    [state.generation],
+  )
   function applyVoiceDecision(decision: VoiceDecision, transcript: string) {
     if (!isCurrentVoiceOrder(decision.order_id, decision.generation, decision.revision)) return false
     const kind =
@@ -268,20 +370,62 @@ export function VoiceTestPage({
   useEffect(() => {
     recognitionFunctions.current.stop()
   }, [speechSettings.listeningMode, speechSettings.bargeIn])
+  const waitingScenarioDecision = Boolean(
+    state.scenario &&
+    current &&
+    state.modalId === current.id &&
+    (state.modalReason === 'profitable' ||
+      (state.modalReason === 'nearby' && canAnnounceOffer(speechSettings, state, current))) &&
+    speechSettings.enabled &&
+    speechSettings.voiceControl &&
+    (!yandexMode || yandex.status === 'listening'),
+  )
+  const holdingVoiceOffer =
+    (smartWindow && smartPhase !== 'listening') ||
+    speech.speaking ||
+    speech.preparing > 0 ||
+    (yandexMode && (yandex.inputSpeaking || yandex.processing))
+  const holdOffer = useRef(holdingVoiceOffer)
+  useLayoutEffect(() => {
+    holdOffer.current = holdingVoiceOffer
+  }, [holdingVoiceOffer])
+  const semifinal = Boolean(state.scenario?.semifinal)
+  const scenarioClockPaused = Boolean(
+    state.scenario &&
+    !semifinal &&
+    state.modalId &&
+    state.modalUntil !== undefined &&
+    (waitingScenarioDecision || holdingVoiceOffer),
+  )
   useEffect(() => {
-    if (!state.running) return
+    if (!state.running || semifinal) return
     const timer = setInterval(
       () =>
         dispatch({
           type: 'tick',
-          holdOffer:
-            (smartWindow && smartPhase !== 'listening') ||
-            (yandexMode && (yandex.processing || speech.speaking)),
+          holdOffer: holdingVoiceOffer,
+          pauseScenario: scenarioClockPaused,
         }),
       1000,
     )
     return () => clearInterval(timer)
-  }, [state.running, smartWindow, smartPhase, dispatch, yandexMode, yandex.processing, speech.speaking])
+  }, [state.running, semifinal, dispatch, holdingVoiceOffer, scenarioClockPaused])
+  useEffect(() => {
+    if (!semifinal || !state.running || state.scenarioStartedAt === undefined) return
+    const startedAt = state.scenarioStartedAt
+    let elapsed = 0
+    const timer = setInterval(() => {
+      const target = Math.min(
+        600,
+        Math.floor((performance.timeOrigin + performance.now() - startedAt) / 1000),
+      )
+      while (elapsed < target) {
+        elapsed++
+        dispatch({ type: 'tick', holdOffer: elapsed < target || holdOffer.current })
+      }
+    }, 100)
+    return () => clearInterval(timer)
+  }, [semifinal, state.running, state.scenarioStartedAt, dispatch])
   // Cancel both playing and still-loading speech whenever the displayed offer changes.
   const displayedOffer = `${state.generation}:${settingsPage ? 'settings' : logsPage ? 'logs' : (state.modalId ?? 'none')}`
   useLayoutEffect(() => () => speechFunctions.current.stop(), [displayedOffer])
@@ -364,12 +508,9 @@ export function VoiceTestPage({
       const future = phoneReducer(sample, { type: 'inject', kind: 'great' })
       void speechFunctions.current.prewarm(
         [
-          ...future.orders.map((o) => describeSmartOrder(o, speechSettings, false)),
-          describeSmartOrder(
-            phoneReducer(sample, { type: 'inject', kind: 'nearby' }).orders[2],
-            speechSettings,
-            true,
-          ),
+          ...future.orders
+            .filter((o) => estimate(o, future.settings).tier !== 'ordinary')
+            .map((o) => describeSmartOrder(o, { ...speechSettings, shortAnnouncement: true }, false)),
           'Заказ принят. Едем к отправителю.',
           'Заказ пропущен.',
         ],
@@ -400,9 +541,13 @@ export function VoiceTestPage({
       return
     }
     if (!speechSettings.voiceControl) recognitionFunctions.current.stop()
-    if (smartWindow) return
+    if (smartWindow) {
+      if (!canAnnounceOffer(speechSettings, state, current)) speechFunctions.current.stop()
+      return
+    }
     if (
       !canAnnounce(speechSettings, state) ||
+      (state.scenario?.semifinal && !state.running) ||
       (recognition.status !== 'idle' && !speechSettings.wakeWordEnabled)
     ) {
       speechFunctions.current.stop()
@@ -410,15 +555,32 @@ export function VoiceTestPage({
     }
     if (wakeEnabled && (wakeStage === 'speaking' || wakeStage === 'processing')) return
     const latest = yandexMode ? state.logs.find((log) => log.kind !== 'diagnostic') : state.logs[0]
+    const isOfferLog = Boolean(
+      latest &&
+      (latest.details?.event === 'offer_presented' ||
+        latest.text.startsWith('Очень выгодный') ||
+        latest.text.startsWith('Заказ рядом')),
+    )
     // Command confirmations come from the committed reducer log, never from a
     // model's unverified success claim. Prefer them to a changed offer modal.
     if (yandexMode) {
       const result = state.logs.find((log) => log.kind !== 'diagnostic')
-      if (result?.kind === 'assistant') {
+      // Smart-offer logs are narrated by the offer branch below. Treating them
+      // as command replies also would speak the same order again on a feed update.
+      if (result?.kind === 'assistant' && !isOfferLog) {
         const key = `${state.generation}:${result.id}`
         if (!spoken.current.has(key)) {
           spoken.current.add(key)
-          if (speechSettings.results) void speechFunctions.current.speak(result.text, speechSettings)
+          if (speechSettings.results) {
+            if (['announce', 'suggest'].includes(String(result.details?.intent)))
+              void speechFunctions.current.speak(
+                result.text,
+                speechSettings,
+                undefined,
+                requestedPlayback(result.orderId),
+              )
+            else void speechFunctions.current.speak(conciseSpeech(result.text), speechSettings)
+          }
         }
         return
       }
@@ -427,23 +589,24 @@ export function VoiceTestPage({
     // must not interrupt it or create a backlog that plays after the dialog closes.
     if (state.modalId && latest?.details?.intent !== 'suggest') {
       if (state.modalUntil === undefined) return
+      if (!canAnnounceOffer(speechSettings, state, current)) {
+        speechFunctions.current.stop()
+        return
+      }
       const key = `offer:${state.generation}:${state.modalId}:${current?.bidAttempt ?? 0}`
       if (spoken.current.has(key)) return
       spoken.current.add(key)
       const order = visibleOrders(state).find((o) => o.id === state.modalId)
-      if (
-        order &&
-        (speechSettings.frequency === 'normal' || estimate(order, state.settings).tier === 'great')
-      ) {
-        const narration = describeSmartOrder(order, speechSettings, state.modalReason === 'nearby')
-        if (yandexMode)
-          speakYandexOffer(narration, {
-            orderId: order.id,
-            generation: state.generation,
-            revision: order.bidAttempt ?? 0,
-            profitable: estimate(order, state.settings).tier !== 'ordinary',
-          })
-        else void speechFunctions.current.speak(narration, speechSettings)
+      if (order && canAnnounceOffer(speechSettings, state, order)) {
+        const narration = describeRecommendation(
+          order,
+          speechSettings,
+          state.modalReason === 'nearby',
+          semifinal,
+        )
+        const playback = offerPlayback(order)
+        if (yandexMode) speakYandexOffer(narration, playback.offer!)
+        else void speechFunctions.current.speak(narration, speechSettings, undefined, playback)
       }
       return
     }
@@ -451,7 +614,6 @@ export function VoiceTestPage({
     const key = `${state.generation}:${latest.id}`
     if (spoken.current.has(key)) return
     let message = ''
-    const isOfferLog = latest.text.startsWith('Очень выгодный') || latest.text.startsWith('Заказ рядом')
     if (!isOfferLog && speechSettings.results && (latest.kind === 'assistant' || latest.kind === 'action')) {
       message = latest.text.startsWith('Пассажир')
         ? latest.text
@@ -462,9 +624,20 @@ export function VoiceTestPage({
             : latest.text
     }
     spoken.current.add(key)
-    if (message) void speechFunctions.current.speak(message, speechSettings)
+    if (message) {
+      if (['announce', 'suggest'].includes(String(latest.details?.intent)))
+        void speechFunctions.current.speak(
+          message,
+          speechSettings,
+          undefined,
+          requestedPlayback(latest.orderId),
+        )
+      else void speechFunctions.current.speak(conciseSpeech(message), speechSettings)
+    }
   }, [
     state,
+    offerPlayback,
+    requestedPlayback,
     speechSettings,
     recognition.status,
     smartWindow,
@@ -476,6 +649,7 @@ export function VoiceTestPage({
     yandexMode,
     yandex.status,
     speakYandexOffer,
+    semifinal,
   ])
   useEffect(() => {
     if (speech.latency !== null && speech.latency !== undefined)
@@ -496,9 +670,9 @@ export function VoiceTestPage({
   }, [recognition.error, speech.error, error, dispatch])
   function binding(): FeedBinding {
     return {
-      orderId: current?.id,
+      orderId: semifinal ? state.lastSpokenOrderId : current?.id,
       generation: state.generation,
-      feedIds: rankedOrders(state).map((o) => o.id),
+      feedIds: (recordedOrders(state) ?? rankedOrders(state)).map((o) => o.id),
     }
   }
   async function submit(command: string, context = binding()) {
@@ -549,8 +723,13 @@ export function VoiceTestPage({
   function startListening() {
     if (yandexMode) {
       recognition.stop()
-      if (yandex.status === 'idle') void yandex.connect()
-      else yandex.disconnect()
+      if (yandex.status !== 'idle' || yandexConnectRequested) {
+        setYandexConnectRequested(false)
+        yandex.disconnect()
+      } else if (!speechSettings.enabled || !speechSettings.voiceControl) {
+        setSpeechSettings({ ...speechSettings, enabled: true, voiceControl: true })
+        setYandexConnectRequested(true)
+      } else void yandex.connect()
       return
     }
     if (wakeEnabled && !smartWindow) {
@@ -571,6 +750,7 @@ export function VoiceTestPage({
     recognition.start((command) => void submit(command, context))
   }
   function reset(historical?: boolean) {
+    setYandexConnectRequested(false)
     yandex.disconnect()
     recognition.stop()
     speech.stop()
@@ -580,7 +760,8 @@ export function VoiceTestPage({
     setTimings([])
     dispatch(historical === undefined ? { type: 'reset' } : { type: 'source', historical })
   }
-  const historicalFrame = state.historyFrame === undefined ? undefined : marketReplay[state.historyFrame]
+  const replay = state.scenario?.frames ?? marketReplay
+  const historicalFrame = state.historyFrame === undefined ? undefined : replay[state.historyFrame]
   const previewOrder =
     state.orders.find((o) => estimate(o, state.settings).tier === 'great') ??
     state.orders[1] ??
@@ -603,6 +784,13 @@ export function VoiceTestPage({
         samples={timings.length}
         speechLatency={speech.latency}
         onDownload={() => downloadVoiceLogs(state, speechSettings, timings, speech.latency)}
+        onDownloadSemifinal={
+          (semifinalCsv ?? backupLog)
+            ? (team) => {
+                downloadSemifinalLog((semifinalCsv ?? backupLog)!, team)
+              }
+            : undefined
+        }
       />
     )
   if (settingsPage)
@@ -613,7 +801,7 @@ export function VoiceTestPage({
         settings={speechSettings}
         onChange={setSpeechSettings}
         preview={preview}
-        onPreview={() => void speech.speak(preview, speechSettings)}
+        onPreview={() => void speech.speak(preview, speechSettings, undefined, { detailed: true })}
         error={speech.error}
         latency={speech.latency}
       />
@@ -634,6 +822,9 @@ export function VoiceTestPage({
             { ...speechSettings, shortAnnouncement: true },
             state.modalReason === 'nearby',
           )}
+          playback={offerPlayback(current)}
+          silent={!canAnnounceOffer(speechSettings, state, current)}
+          waitForDecision={state.modalReason === 'profitable'}
           isCurrent={() => isCurrentVoiceOrder(current.id, state.generation, current.bidAttempt ?? 0)}
           onDecision={applyVoiceDecision}
           onPhase={setDuplexPhase}
@@ -685,30 +876,46 @@ export function VoiceTestPage({
             <h2>Сценарий теста</h2>
             <span>DEMO</span>
           </div>
-          <button
-            className="secondary"
-            disabled={Boolean(state.activeId || pendingBid)}
-            onClick={() => reset(!historicalFrame)}
-          >
-            {historicalFrame ? 'Вернуться к учебным заказам' : 'Открыть рыночную ленту'}
-          </button>
+          <ScenarioUpload
+            disabled={Boolean(state.activeId || pendingBid || (semifinal && state.running))}
+            onLoad={(scenario) => {
+              reset()
+              dispatch({ type: 'load-scenario', scenario })
+            }}
+          />
+          {state.scenario && (
+            <p className="voice-hint">
+              {state.scenario.name} · {state.scenario.orders.length} заказов. Оценка по модели эксперимента:
+              подача, поездка, расходы, комиссия и ожидание следующего заказа (5 мин без данных спроса).
+            </p>
+          )}
           {historicalFrame && (
             <p className="voice-hint">
               Исторический снимок {historicalFrame.timestamp}, водитель в зоне {historicalFrame.driverZone}.
               Ставки и поездки отрабатываются в демо.
             </p>
           )}
-          <button className="voice-start primary" onClick={() => dispatch({ type: 'toggle' })}>
+          <button
+            className="voice-start primary"
+            disabled={semifinal && state.scenarioStartedAt !== undefined}
+            onClick={() =>
+              dispatch({ type: 'toggle', startedAt: performance.timeOrigin + performance.now() })
+            }
+          >
             {state.running ? <Pause size={16} /> : <Play size={16} />}{' '}
-            {state.running ? 'Приостановить поток' : 'Запустить поток'}
+            {semifinal && state.scenarioStartedAt !== undefined
+              ? state.running
+                ? 'Смена идёт'
+                : 'Смена завершена'
+              : state.running
+                ? 'Приостановить поток'
+                : 'Запустить поток'}
           </button>
           <div className="voice-test-buttons">
-            {historicalFrame ? (
+            {semifinal ? null : historicalFrame ? (
               <button
                 className="secondary"
-                disabled={
-                  Boolean(state.activeId || pendingBid) || state.historyFrame === marketReplay.length - 1
-                }
+                disabled={Boolean(state.activeId || pendingBid) || state.historyFrame === replay.length - 1}
                 onClick={() => dispatch({ type: 'next-market-frame' })}
               >
                 Следующий снимок ленты
@@ -737,15 +944,25 @@ export function VoiceTestPage({
                 </button>
               </>
             )}
-            <button className="voice-reset" onClick={() => reset()}>
+            <button
+              className="voice-reset"
+              disabled={semifinal && state.running && (state.time >= 120 || state.semifinalRestartUsed)}
+              onClick={() => reset()}
+            >
               <RotateCcw size={14} />
-              Начать заново
+              {semifinal && state.running ? 'Перезапустить после сбоя' : 'Начать заново'}
             </button>
           </div>
           <div className="voice-test-clock">
             <Clock3 size={15} />
             {Math.floor(state.time / 60)} мин {state.time % 60} с{' '}
-            <span>{state.running ? 'Поток идёт' : 'На паузе'}</span>
+            <span>
+              {state.running
+                ? scenarioClockPaused
+                  ? 'Ждём решения · время сценария на паузе'
+                  : 'Поток идёт'
+                : 'На паузе'}
+            </span>
           </div>
           <a href="#voice-settings" className="secondary">
             Настроить заказы и симуляцию
@@ -756,45 +973,67 @@ export function VoiceTestPage({
             state={state}
             dispatch={dispatch}
             voice={{
-              enabled:
-                speechSettings.enabled && speechSettings.voiceControl && speechSettings.wakeWordEnabled,
+              enabled: yandexMode
+                ? yandex.status !== 'idle'
+                : speechSettings.enabled && speechSettings.voiceControl && speechSettings.wakeWordEnabled,
+              connectionStatus: yandexMode ? yandex.status : undefined,
               draft: wakeDraft,
-              listening: wakeEnabled
-                ? wakePhase === 'command' && ['waiting', 'speaking', 'followup'].includes(wakeStage)
-                : recognition.status === 'listening',
-              processing: busy || (wakePhase === 'command' && wakeStage === 'processing'),
+              listening: yandexMode
+                ? yandex.status === 'listening' &&
+                  (yandex.inputSpeaking ||
+                    (!yandex.processing &&
+                      !speech.preparing &&
+                      !speech.speaking &&
+                      !(state.modalId && state.modalReason === 'profitable')))
+                : wakeEnabled
+                  ? wakePhase === 'command' && ['waiting', 'speaking', 'followup'].includes(wakeStage)
+                  : recognition.status === 'listening',
+              processing: yandexMode
+                ? !yandex.inputSpeaking && (yandex.processing || speech.preparing > 0)
+                : busy || (wakePhase === 'command' && wakeStage === 'processing'),
               speaking: speech.speaking,
               onSpeak: () => {
                 if (wakeEnabled) beginVoiceCommand()
                 else startListening()
               },
               onCancel: () => {
-                if (wakeEnabled) cancelVoiceCommand()
+                if (yandexMode) yandex.disconnect()
+                else if (wakeEnabled) cancelVoiceCommand()
                 else recognition.stop()
               },
               onStopSpeaking: speech.stop,
               supported: feedRecognition.supported,
-              error: wakePhase === 'error' ? recognition.error : '',
-              label: !feedRecognition.supported
-                ? 'Голосовой ввод недоступен'
-                : !speechSettings.enabled || !speechSettings.voiceControl || !speechSettings.wakeWordEnabled
-                  ? 'Включить «Дима»'
-                  : wakePhase === 'error'
-                    ? 'Дима · ошибка микрофона'
-                    : recognition.status === 'requesting'
-                      ? 'Дима · разрешите микрофон'
-                      : pendingBid
-                        ? 'Дима · ждём ответ пассажира'
-                        : state.activeId
-                          ? 'Дима · активная поездка'
-                          : smartWindow
-                            ? 'Дима · смарт-уведомление'
-                            : wakePhase === 'command'
-                              ? wakeLabel
-                              : speech.speaking
-                                ? 'Дима · озвучиваю результат'
-                                : 'Скажите «Дима»',
+              error: yandexMode ? yandex.speech.error : wakePhase === 'error' ? recognition.error : '',
+              label: yandexMode
+                ? yandex.status === 'listening'
+                  ? 'Яндекс подключён · отключить'
+                  : yandex.status === 'connecting'
+                    ? 'Подключаю Яндекс… · отменить'
+                    : 'Подключить Диму · Яндекс'
+                : !feedRecognition.supported
+                  ? 'Голосовой ввод недоступен'
+                  : !speechSettings.enabled || !speechSettings.voiceControl || !speechSettings.wakeWordEnabled
+                    ? 'Включить «Дима»'
+                    : wakePhase === 'error'
+                      ? 'Дима · ошибка микрофона'
+                      : recognition.status === 'requesting'
+                        ? 'Дима · разрешите микрофон'
+                        : pendingBid
+                          ? 'Дима · ждём ответ пассажира'
+                          : state.activeId
+                            ? 'Дима · активная поездка'
+                            : smartWindow
+                              ? 'Дима · смарт-уведомление'
+                              : wakePhase === 'command'
+                                ? wakeLabel
+                                : speech.speaking
+                                  ? 'Дима · озвучиваю результат'
+                                  : 'Скажите «Дима»',
               onToggle: () => {
+                if (yandexMode) {
+                  startListening()
+                  return
+                }
                 const wasEnabled =
                   speechSettings.enabled && speechSettings.voiceControl && speechSettings.wakeWordEnabled
                 setSpeechSettings({
@@ -883,42 +1122,46 @@ export function VoiceTestPage({
               {recognition.error || error || speech.error}
             </p>
           )}
-          <form
-            className="voice-command-form"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void submit(text)
-            }}
-          >
-            <input
-              aria-label="Команда для телефона"
-              placeholder="Или напишите: «бери»"
-              value={text}
-              maxLength={1000}
-              onChange={(e) => setText(e.target.value)}
-            />
-            <button aria-label="Отправить команду телефону" disabled={busy || !text.trim()}>
-              <Send size={18} />
-            </button>
-          </form>
-          <div className="voice-command-chips">
-            {[
-              'Бери',
-              'Пропусти',
-              'От 700 рублей',
-              'Подача до 2 км',
-              'Выгодные от 900',
-              'Сбрось фильтры',
-              'Подскажи ставку',
-              'Повысь на 5 процентов',
-              'Добавь 50 рублей',
-              'Сколько заработал',
-            ].map((command) => (
-              <button disabled={busy} key={command} onClick={() => void submit(command)}>
-                {command}
-              </button>
-            ))}
-          </div>
+          {!semifinal && (
+            <>
+              <form
+                className="voice-command-form"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void submit(text)
+                }}
+              >
+                <input
+                  aria-label="Команда для телефона"
+                  placeholder="Или напишите: «бери»"
+                  value={text}
+                  maxLength={1000}
+                  onChange={(e) => setText(e.target.value)}
+                />
+                <button aria-label="Отправить команду телефону" disabled={busy || !text.trim()}>
+                  <Send size={18} />
+                </button>
+              </form>
+              <div className="voice-command-chips">
+                {[
+                  'Бери',
+                  'Пропусти',
+                  'От 700 рублей',
+                  'Подача до 2 км',
+                  'Выгодные от 900',
+                  'Сбрось фильтры',
+                  'Подскажи ставку',
+                  'Повысь на 5 процентов',
+                  'Добавь 50 рублей',
+                  'Сколько заработал',
+                ].map((command) => (
+                  <button disabled={busy} key={command} onClick={() => void submit(command)}>
+                    {command}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
           <div className="voice-context">
             <span>Действия — для выбранного заказа; фильтры и настройки — для всей ленты.</span>
             <strong>{current ? `заказу #${current.id}` : 'выбранному заказу в ленте'}</strong>

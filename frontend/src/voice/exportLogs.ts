@@ -1,5 +1,7 @@
 import type { PhoneState } from './model'
 import type { SpeechSettings } from './speech'
+import { voiceDeliveryStats } from './voiceDelivery'
+import { voiceSpeedStats } from './voiceSpeed'
 export function serializeVoiceLogs(
   state: PhoneState,
   speech: SpeechSettings,
@@ -8,13 +10,28 @@ export function serializeVoiceLogs(
 ) {
   return JSON.stringify(
     {
-      schemaVersion: 1,
+      schemaVersion: 2,
       exportedAt: new Date().toISOString(),
       generation: state.generation,
       modelTimeSeconds: state.time,
       settings: state.settings,
       speechSettings: speech,
-      metrics: { commandCommitMs: timings, speechStartMs: speechLatency },
+      metrics: {
+        commandCommitMs: timings,
+        speechStartMs: speechLatency,
+        real_ts: voiceSpeedStats(state.logs),
+        speech: voiceDeliveryStats(state.logs),
+      },
+      scenario: state.scenario
+        ? { name: state.scenario.name, shift_id: state.scenario.shiftId, driver_id: state.scenario.driverId }
+        : null,
+      events: [...state.logs]
+        .reverse()
+        .filter(
+          (l) =>
+            l.details?.event || l.details?.real_ts_missing_reason || typeof l.details?.real_ts === 'number',
+        )
+        .map((l) => ({ model_ts: l.at, log_id: l.id, ...l.details })),
       logLimit: 5000,
       logs: [...state.logs].reverse(),
       orders: state.orders,
@@ -29,14 +46,126 @@ export function downloadVoiceLogs(
   timings: number[],
   speechLatency: number | null,
 ) {
-  const url = URL.createObjectURL(
-    new Blob([serializeVoiceLogs(state, speech, timings, speechLatency)], {
-      type: 'application/json;charset=utf-8',
-    }),
+  download(
+    serializeVoiceLogs(state, speech, timings, speechLatency),
+    'application/json',
+    `smart-notifications-logs-${state.generation + 1}.json`,
   )
+}
+
+const semifinalLogKey = 'drivee.semifinal.log.v1'
+const csvHeader = 'ts,speaker,order_id,action,bid,text,real_ts'
+
+function localTimestamp(milliseconds: number) {
+  const date = new Date(milliseconds)
+  const local = new Date(milliseconds - date.getTimezoneOffset() * 60_000)
+  return local.toISOString().slice(0, 23).replace('T', ' ')
+}
+
+export function serializeSemifinalLog(
+  state: Pick<PhoneState, 'scenario' | 'scenarioStartedAt' | 'contestSpeech'>,
+  timeOrigin = performance.timeOrigin,
+) {
+  const { scenario, scenarioStartedAt: startedAt } = state
+  if (!scenario?.semifinal || startedAt === undefined) return undefined
+  const shiftStart = Date.parse(scenario.frames[0].timestamp.replace(' ', 'T') + 'Z')
+  const events = state.contestSpeech ?? []
+  const transcripts = new Map<string, string>()
+  const finished = new Set<string>()
+  const interrupted = new Set<string>()
+  const driverOrders = new Map<string, string>()
+  for (const { details: d } of events) {
+    if (d?.event === 'driver_speech' && typeof d.item_id === 'string') {
+      driverOrders.set(d.item_id, typeof d.order_id === 'string' ? d.order_id : '')
+    }
+    if (typeof d?.utterance_id !== 'string') continue
+    if (d.event === 'speech_finished') finished.add(d.utterance_id)
+    if (d.event === 'speech_interrupted') interrupted.add(d.utterance_id)
+    if (d.event === 'speech_transcript' && typeof d.generated_text === 'string')
+      transcripts.set(d.utterance_id, d.generated_text)
+  }
+
+  const rows = []
+  const seen = new Set<string>()
+  for (const { details: d, at } of events) {
+    if (!d) continue
+    const driver = d.event === 'driver_speech'
+    if (!driver && !['recommend', 'announce', 'speech_started'].includes(String(d.event))) continue
+    const moment = driver ? d.speech_end_perf_ms : d.playback_start_perf_ms
+    const measured = typeof moment === 'number' && Number.isFinite(moment)
+    const real = measured ? timeOrigin + moment : undefined
+    const offset = real === undefined ? at : Math.floor((real - startedAt) / 1000)
+    if (offset < 0 || offset >= scenario.duration) continue
+    const id = String(driver ? d.item_id : d.utterance_id)
+    const key = `${driver ? 'driver' : 'assistant'}:${id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    // An interrupted clip has no reliable full transcript of what reached the speaker.
+    const text = driver
+      ? d.transcript
+      : finished.has(id) && !interrupted.has(id)
+        ? (transcripts.get(id) ?? d.requested_text)
+        : ''
+    const reply = typeof d.item_id === 'string' && driverOrders.has(d.item_id)
+    const orderId =
+      reply && (d.event === 'speech_started' || d.purpose === 'requested_details')
+        ? driverOrders.get(String(d.item_id))
+        : d.order_id
+    const action = driver
+      ? 'command'
+      : d.event === 'speech_started' || d.purpose === 'requested_details'
+        ? 'info'
+        : String(d.event)
+    const bid = driver
+      ? d.bid
+      : action === 'info' && typeof text === 'string'
+        ? text.match(/(?:предложи|ориентир встречной цены|ставка)\s+(\d+)\s*(?:₽|рубл)/i)?.[1]
+        : undefined
+    const ts = new Date(shiftStart + offset * 1000).toISOString().slice(0, 19).replace('T', ' ')
+    rows.push({
+      sortAt: real ?? startedAt + at * 1000,
+      fields: [
+        ts,
+        driver ? 'driver' : 'assistant',
+        orderId,
+        action,
+        bid,
+        text,
+        real === undefined ? '' : localTimestamp(real),
+      ],
+    })
+  }
+  const escape = (field: unknown) => `"${String(field ?? '').replaceAll('"', '""')}"`
+  rows.sort((a, b) => a.sortAt - b.sortAt)
+  return [csvHeader, ...rows.map(({ fields }) => fields.map(escape).join(','))].join('\r\n') + '\r\n'
+}
+
+export function saveSemifinalLog(csv: string) {
+  try {
+    localStorage.setItem(semifinalLogKey, csv)
+  } catch {
+    /* Storage is optional in private mode. */
+  }
+}
+
+export function loadSemifinalLog() {
+  try {
+    return localStorage.getItem(semifinalLogKey)
+  } catch {
+    return null
+  }
+}
+
+export function downloadSemifinalLog(csv: string, team: string) {
+  const safeTeam = team.trim().replace(/[\\/:*?"<>|]|\p{Cc}/gu, '_')
+  download(csv, 'text/csv', safeTeam ? `${safeTeam}_log.csv` : 'log.csv')
+}
+
+function download(content: string, type: string, name: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: `${type};charset=utf-8` }))
   const a = document.createElement('a')
   a.href = url
-  a.download = `smart-notifications-logs-${state.generation + 1}.json`
+  a.download = name
   document.body.appendChild(a)
   a.click()
   a.remove()

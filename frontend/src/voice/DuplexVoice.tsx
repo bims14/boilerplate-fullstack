@@ -3,6 +3,7 @@ import { useMicVAD } from '@ricky0123/vad-react'
 import { encodeVoiceWAV, voiceAudioStats } from './audio'
 import type { SpeechSettings } from './speech'
 import type { useSpeech } from './useSpeech'
+import type { SpeechPlaybackOptions } from './voiceDelivery'
 
 const base = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 export type DuplexPhase = 'idle' | 'preparing' | 'simultaneous' | 'listening' | 'transcribing'
@@ -20,6 +21,9 @@ export interface DuplexVoiceProps {
   revision: number
   price: number
   narration: string
+  playback?: SpeechPlaybackOptions
+  silent?: boolean
+  waitForDecision?: boolean
   settings: SpeechSettings
   speech: ReturnType<typeof useSpeech>
   isCurrent: () => boolean
@@ -57,9 +61,18 @@ export function DuplexVoice(props: DuplexVoiceProps) {
   const announce = () => {
     if (!valid()) return
     phase('simultaneous')
-    void latest.current.speech.speak(latest.current.narration, latest.current.settings, () => {
-      if (valid() && !processing.current && !utterance.current) phase('listening')
-    })
+    if (latest.current.silent) {
+      phase('listening')
+      return
+    }
+    void latest.current.speech.speak(
+      latest.current.narration,
+      latest.current.settings,
+      () => {
+        if (valid() && !processing.current && !utterance.current) phase('listening')
+      },
+      latest.current.playback,
+    )
     if (utterance.current || processing.current) latest.current.speech.pause()
   }
   const resetBuffer = () => {
@@ -321,9 +334,11 @@ export function DuplexVoice(props: DuplexVoiceProps) {
       }
     }
     void start()
-    const deadline = setTimeout(() => {
-      if (valid()) latest.current.onClose()
-    }, 44000)
+    const deadline = latest.current.waitForDecision
+      ? undefined
+      : setTimeout(() => {
+          if (valid()) latest.current.onClose()
+        }, 44000)
     const hide = () => {
       if (document.hidden) latest.current.onClose()
     }

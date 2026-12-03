@@ -132,7 +132,7 @@ export function VoiceSettings({
       title: 'Комментарий к заказу',
       description: 'Может быть длинным, выключен по умолчанию',
     },
-    { key: 'results', title: 'Результаты действий', description: 'Принятие, ставка и завершение' },
+    { key: 'results', title: 'Результаты действий', description: 'Принятие и ставка' },
   ]
   const toggle = (key: keyof SpeechSettings) => onChange({ ...s, [key]: !s[key] })
   const numericFields: { key: keyof PhoneSettings; title: string; step: number }[] = [
@@ -140,7 +140,7 @@ export function VoiceSettings({
     { key: 'maxPickup', title: 'Максимальная подача, км · 0 — без ограничения', step: 0.1 },
     { key: 'nearbyKm', title: 'Смарт-уведомление рядом, до км · 0 — выключить', step: 0.1 },
     { key: 'goodRate', title: 'Выгодный заказ, от ₽/ч', step: 100 },
-    { key: 'greatRate', title: 'Модальное окно, от ₽/ч', step: 100 },
+    { key: 'greatRate', title: 'Очень выгодный заказ, от ₽/ч', step: 100 },
     { key: 'costPerKm', title: 'Расходы, ₽/км', step: 1 },
     { key: 'commission', title: 'Комиссия, %', step: 1 },
   ]
@@ -199,9 +199,10 @@ export function VoiceSettings({
           </label>
           {s.engine === 'yandex' && (
             <p className="voice-hint">
-              Вернитесь к тестированию и нажмите «Подключить Диму · Яндекс». Распознавание и озвучка работают
-              через Яндекс. В ленте обращайтесь «Дима», во время входящего заказа можно сказать «прими»,
-              «пропусти» или «повысь на 50 рублей». Скрытие вкладки отключает микрофон.
+              Вернитесь к тестированию и нажмите «Подключить Диму · Яндекс». Распознавание работает через
+              Яндекс, озвучка — служебным каналом сохранённого агента. В ленте обращайтесь «Дима», во время
+              входящего заказа можно сказать «прими», «пропусти» или «повысь на 50 рублей». Скрытие вкладки
+              отключает микрофон.
             </p>
           )}
           {s.engine !== 'yandex' && (
@@ -325,7 +326,7 @@ export function VoiceSettings({
           )}
           {s.engine === 'yandex' && (
             <p className="voice-hint">
-              Голос Яндекса: Ирина. Проверить звучание можно после подключения на экране тестирования.
+              Озвучка через сохранённого агента Яндекса. По умолчанию: Денис, разговорное амплуа.
             </p>
           )}
           <button className="speech-preview" onClick={onPreview} disabled={!preview || s.engine === 'yandex'}>
@@ -344,7 +345,7 @@ export function VoiceSettings({
           {latency !== null && <p className="voice-hint">До начала звука: {latency} мс.</p>}
           <p className="voice-hint">
             {s.engine === 'yandex'
-              ? 'Распознавание и озвучка оплачиваются из баланса Яндекса.'
+              ? 'Распознавание и озвучка агента оплачиваются из баланса Яндекса.'
               : 'Облачная озвучка оплачивается из баланса RouterAI.'}
           </p>
         </section>

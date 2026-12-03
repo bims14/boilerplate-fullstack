@@ -8,6 +8,7 @@ import {
   filterSummary,
   visibleOrders,
   rankedOrders,
+  recordedOrders,
   type PhoneAction,
   type PhoneOrder,
   type PhoneState,
@@ -53,32 +54,39 @@ function FeedOrder({
         <div className="phone-feed-passenger">
           <strong>{o.customer}</strong>
           <small>
-            <img src="/voice/rating.svg" alt="" />
-            5,0 ·{' '}
+            {!state.scenario && (
+              <>
+                <img src="/voice/rating.svg" alt="" />
+                {o.rating === undefined ? '5,0' : o.rating.toLocaleString('ru-RU')}
+                {o.reviews ? ` (${o.reviews})` : ''} ·{' '}
+              </>
+            )}
             {state.time - o.born < 5 ? 'Сейчас' : Math.max(0, Math.round(state.time - o.born)) + ' сек.'}
           </small>
         </div>
         <strong className="phone-feed-fare">{o.price} ₽</strong>
       </div>
-      <div className="phone-feed-route">
-        <i>A</i>
-        <span aria-label={`Подача ${km(o.pickupKm)} км`}>~{km(o.pickupKm)} км</span>
-        <b />
-        <span aria-label={`Поездка ${km(o.tripKm)} км`}>
-          ~{km(o.tripKm)} км · ~{Math.round(o.tripMin)} мин
-        </span>
-        <b />
-        <i>B</i>
-      </div>
-      <div className="phone-feed-addresses">
-        <div>
-          <strong>{o.from}</strong>
-          {o.comment && <p className="phone-feed-comment">{o.comment}</p>}
+      <div className="phone-feed-journey">
+        <div className="phone-feed-route">
+          <i>A</i>
+          <span aria-label={`Подача ${km(o.pickupKm)} км`}>~{km(o.pickupKm)} км</span>
+          <b />
+          <span aria-label={`Поездка ${km(o.tripKm)} км`}>
+            ~{km(o.tripKm)} км · ~{Math.round(o.tripMin)} мин
+          </span>
+          <b />
+          <i>B</i>
         </div>
-        <strong>{o.to}</strong>
+        <div className="phone-feed-addresses">
+          <div>
+            <strong>{o.from}</strong>
+            {o.comment && <p className="phone-feed-comment">{o.comment}</p>}
+          </div>
+          <strong>{o.to}</strong>
+        </div>
       </div>
       <div className="phone-feed-tags">
-        <span>Перевод</span>
+        {!state.scenario && <span>{o.payment === 'cash' ? 'Наличные' : 'Перевод'}</span>}
         {recommended ? (
           <span className="benefit">Выгодно</span>
         ) : (
@@ -92,10 +100,14 @@ function OrderInfo({
   order: o,
   compact = false,
   waiting = false,
+  offer = false,
+  beneficial = false,
 }: {
   order: PhoneOrder
   compact?: boolean
   waiting?: boolean
+  offer?: boolean
+  beneficial?: boolean
 }) {
   const historical = o.market !== undefined
   return (
@@ -110,7 +122,7 @@ function OrderInfo({
         {!historical && (
           <>
             <small>
-              <DesignIcon name={waiting ? 'waiting-rating' : 'rating'} />
+              <DesignIcon name={waiting || offer ? 'waiting-rating' : 'rating'} />
               5,0
             </small>
             <small className="phone-customer-age">Только что</small>
@@ -119,16 +131,17 @@ function OrderInfo({
       </div>
       <div className="phone-addresses">
         <strong>
-          <i>А</i>
+          <i>{offer ? 'A' : 'А'}</i>
           {o.from}
         </strong>
         <p>
-          <i>Б</i>
+          <i>{offer ? 'B' : 'Б'}</i>
           {o.to}
         </p>
         <div className="phone-price">
           <strong>{o.price} ₽</strong>
-          {!historical && (
+          {offer && beneficial && <span className="phone-order-benefit">Выгодно</span>}
+          {!historical && !offer && (
             <span className="phone-transfer">
               <DesignIcon name={waiting ? 'waiting-transfer' : compact ? 'courier' : 'transfer'} />
               <span>{compact && !waiting ? 'Курьер' : 'Перевод'}</span>
@@ -276,6 +289,15 @@ function OfferDialog({
   const canUseFare = suggested !== undefined && !(order.bidResult === 'rejected' && order.bid === suggested)
   const prices = quickBidPrices(order.bidResult === 'rejected' ? (order.bid ?? order.price) : order.price)
   const [editing, setEditing] = useState(false)
+  const [showFareGuide, setShowFareGuide] = useState(false)
+  const preferredPrice = canUseFare ? suggested! : prices[0]
+  const bidOptions = [
+    ...new Set([
+      preferredPrice,
+      ...prices,
+      roundFare((order.bidResult === 'rejected' ? (order.bid ?? order.price) : order.price) * 1.5),
+    ]),
+  ].slice(0, 4)
   const [offerPrice, setOfferPrice] = useState(String(prices[0]))
   const dialog = useRef<HTMLElement>(null)
   const roundedPrice = roundFare(Number(offerPrice))
@@ -314,7 +336,7 @@ function OfferDialog({
     }
   }, [dispatch])
   return (
-    <div className={`phone-offer-overlay ${pending ? 'phone-waiting-overlay' : ''}`}>
+    <div className={`phone-offer-overlay ${pending ? 'phone-waiting-overlay' : 'phone-order-overlay'}`}>
       <section
         ref={dialog}
         tabIndex={-1}
@@ -342,63 +364,16 @@ function OfferDialog({
           </p>
         )}
         <div className="phone-offer-body">
-          <OrderInfo order={order} compact waiting={pending} />
+          <OrderInfo
+            order={order}
+            compact
+            waiting={pending}
+            offer={!pending}
+            beneficial={estimate(order, state.settings).tier !== 'ordinary'}
+          />
           <div className="phone-offer-actions">
             {pending ? null : (
               <>
-                <div className="phone-fare-guide">
-                  <strong>
-                    {suggested !== undefined
-                      ? `Ориентир встречной цены · ${suggested} ₽`
-                      : !range
-                        ? 'Рыночная оценка недоступна'
-                        : order.price > range.high
-                          ? 'Цена пассажира выше обычного диапазона'
-                          : 'Цена пассажира в обычном диапазоне'}
-                  </strong>
-                  {range && (
-                    <p>
-                      Похожие завершённые поездки: {range.low}–{range.high} ₽, медиана {range.typical} ₽.
-                    </p>
-                  )}
-                  {market && (
-                    <p>
-                      В зоне подачи за 15 минут с {market.slot.slice(11, 16)}: {market.orders} заказов,{' '}
-                      {market.drivers} водителей в ленте.
-                    </p>
-                  )}
-                  <p>
-                    Подача {order.pickupMin.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мин +
-                    поездка {order.tripMin.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мин. По цене
-                    пассажира останется около {Math.round(current.profit)} ₽ ({current.rate} ₽/ч) после
-                    комиссии и расходов.
-                  </p>
-                  {alternative && (
-                    <>
-                      <p>
-                        В текущей ленте есть заказ с более высокой оценкой · {Math.round(alternative.net)} ₽
-                        после расходов за {Math.round(alternative.minutes)} мин ({alternative.rate} ₽/ч).
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => dispatch({ type: 'select', id: alternative.order.id })}
-                      >
-                        Открыть другой заказ
-                      </button>
-                    </>
-                  )}
-                  {canUseFare && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOfferPrice(String(suggested))
-                        setEditing(true)
-                      }}
-                    >
-                      Подставить {suggested} ₽
-                    </button>
-                  )}
-                </div>
                 {order.bidResult === 'rejected' && (
                   <p className="phone-bid-caption" role="status">
                     Пассажир отклонил {order.bid} ₽. Предложите другую цену.
@@ -409,19 +384,96 @@ function OfferDialog({
                 </button>
                 <p className="phone-bid-caption">Предложите свою цену:</p>
                 <div className="phone-bids">
-                  {prices.map((price) => (
-                    <button key={price} onClick={() => dispatch({ type: 'bid', id: order.id, price })}>
+                  {bidOptions.map((price, index) => (
+                    <button
+                      className={index === 0 ? 'preferred' : ''}
+                      key={price}
+                      onClick={() => dispatch({ type: 'bid', id: order.id, price })}
+                    >
                       {price} ₽
                     </button>
                   ))}
+                </div>
+                <div className="phone-bid-options-footer">
                   <button
+                    className="phone-fare-explanation"
+                    aria-label="Как рассчитана цена"
+                    aria-expanded={showFareGuide}
+                    aria-controls="phone-fare-guide"
+                    onClick={() => setShowFareGuide(!showFareGuide)}
+                  >
+                    {canUseFare ? 'Оптимальная' : 'Встречная'}
+                    <DesignIcon name="fare-info" />
+                  </button>
+                  <button
+                    className="phone-own-price"
                     aria-label="Редактировать цену"
                     aria-expanded={editing}
                     onClick={() => setEditing(!editing)}
                   >
-                    <DesignIcon name="edit" />
+                    Своя цена
                   </button>
                 </div>
+                {showFareGuide && (
+                  <div id="phone-fare-guide">
+                    <div className="phone-fare-guide">
+                      <strong>
+                        {suggested !== undefined || !range
+                          ? `Ориентир встречной цены · ${suggested ?? preferredPrice} ₽`
+                          : order.price > range.high
+                            ? 'Цена пассажира выше обычного диапазона'
+                            : 'Цена пассажира в обычном диапазоне'}
+                      </strong>
+                      {range ? (
+                        <p>
+                          Похожие завершённые поездки: {range.low}–{range.high} ₽, медиана {range.typical} ₽.
+                        </p>
+                      ) : (
+                        <p>
+                          Ориентир — первая быстрая ставка с надбавкой 5% и округлением вверх до десятков.
+                        </p>
+                      )}
+                      {market && (
+                        <p>
+                          В зоне подачи за 15 минут с {market.slot.slice(11, 16)}: {market.orders} заказов,{' '}
+                          {market.drivers} водителей в ленте.
+                        </p>
+                      )}
+                      <p>
+                        Подача {order.pickupMin.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мин +
+                        поездка {order.tripMin.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мин. По
+                        цене пассажира останется около {Math.round(current.profit)} ₽ ({current.rate} ₽/ч)
+                        после комиссии и расходов.
+                      </p>
+                      {alternative && (
+                        <>
+                          <p>
+                            В текущей ленте есть заказ с более высокой оценкой · {Math.round(alternative.net)}{' '}
+                            ₽ после расходов за {Math.round(alternative.minutes)} мин ({alternative.rate}{' '}
+                            ₽/ч).
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => dispatch({ type: 'select', id: alternative.order.id })}
+                          >
+                            Открыть другой заказ
+                          </button>
+                        </>
+                      )}
+                      {canUseFare && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOfferPrice(String(suggested))
+                            setEditing(true)
+                          }}
+                        >
+                          Подставить {suggested} ₽
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {editing && (
                   <form
                     className="phone-custom-price"
@@ -477,6 +529,7 @@ export function Phone({
     draft?: string
     label: string
     enabled: boolean
+    connectionStatus?: 'idle' | 'connecting' | 'listening'
     listening: boolean
     processing?: boolean
     speaking?: boolean
@@ -493,28 +546,54 @@ export function Phone({
     active = s.orders.find((o) => o.id === s.activeId),
     modal = s.orders.find(
       (o) =>
-        o.id === s.modalId && (o.status === 'bid' || (o.status === 'feed' && estimate(o, s.settings).fits)),
+        s.modalReason !== 'profitable' &&
+        o.id === s.modalId &&
+        (o.status === 'bid' || (o.status === 'feed' && estimate(o, s.settings).fits)),
     )
   const sorted = rankedOrders(s)
+  const recorded = recordedOrders(s)
+  const recordedNotices =
+    recorded && s.running
+      ? s.scenario?.notifications.slice(0, s.notificationIndex).filter(({ at }) => at + 8 > s.time)
+      : undefined
   const response = s.logs.find((entry) => entry.kind === 'assistant' || entry.kind === 'action')
-  const responseOrder = s.orders.find(
-    (order) =>
-      order.id === (response?.orderId ?? s.focusId) &&
-      order.status === 'feed' &&
-      order.expires > s.time &&
-      estimate(order, s.settings).fits,
-  )
   const isFeed = s.tab === 'feed' || s.tab === 'priority'
+  const connected = voice?.connectionStatus === undefined || voice.connectionStatus === 'listening'
+  const enabled = Boolean(voice?.enabled && connected)
+  const disconnected = voice?.connectionStatus === 'idle' && Boolean(voice.error)
+  const connecting = voice?.connectionStatus === 'connecting'
+  const recommendation = sorted.find((order) => order.id === s.modalId && s.modalReason === 'profitable')
+  const listening = enabled && voice?.listening
+  const evaluating = enabled && voice?.processing && !listening
   const answering = Boolean(voice?.speaking && !modal)
-  const recommendedId =
-    voice?.enabled && !voice.listening && (voice.processing || answering) ? responseOrder?.id : undefined
+  const assistantState = disconnected
+    ? 'disconnected'
+    : connecting
+      ? 'connecting'
+      : listening
+        ? 'listening'
+        : evaluating
+          ? 'evaluating'
+          : recommendation
+            ? 'recommending'
+            : answering
+              ? 'replying'
+              : 'idle'
+  const highlightedId =
+    assistantState === 'recommending' || assistantState === 'evaluating' ? recommendation?.id : undefined
   // Keep the numbers used by voice commands when moving the recommendation to the top.
-  const cards = sorted
-    .map((order, index) => ({ order, number: index + 1, recommended: order.id === recommendedId }))
-    .sort((a, b) => Number(b.recommended) - Number(a.recommended))
+  const cards = (recorded ?? sorted)
+    .map((order, index) => ({ order, number: index + 1, recommended: order.id === highlightedId }))
+    .sort((a, b) => (recorded ? 0 : Number(b.recommended) - Number(a.recommended)))
+  const bestOrders = feed
+    .map((order) => ({ order, score: estimate(order, s.settings) }))
+    .filter(({ score }) => score.tier !== 'ordinary')
+    .sort((a, b) => b.score.rate - a.score.rate || a.order.pickupKm - b.order.pickupKm)
+    .slice(0, 5)
+  const activeAssistant = assistantState !== 'idle' || (enabled && voice?.connectionStatus === 'listening')
   const time =
     s.historyFrame !== undefined
-      ? marketReplay[s.historyFrame].timestamp.slice(11, 16)
+      ? (s.scenario?.frames ?? marketReplay)[s.historyFrame].timestamp.slice(11, 16)
       : `09:${String(41 + Math.floor(s.time / 60)).padStart(2, '0')}`
   return (
     <div className={`phone-device ${modal?.status === 'bid' ? 'phone-waiting' : ''}`}>
@@ -539,7 +618,33 @@ export function Phone({
           </span>
         </div>
         <div className="phone-app">
-          {active && isFeed ? (
+          {active &&
+            isFeed &&
+            voice?.connectionStatus !== undefined &&
+            voice.connectionStatus !== 'listening' &&
+            (voice.error || voice.connectionStatus === 'connecting') && (
+              <div
+                className="phone-connection-notice"
+                role={voice.connectionStatus === 'connecting' ? 'status' : 'alert'}
+              >
+                <button
+                  className="phone-connection-banner"
+                  disabled={voice.connectionStatus === 'connecting'}
+                  onClick={voice.onToggle}
+                  title={voice.error || voice.label}
+                >
+                  <strong>
+                    {voice.connectionStatus === 'connecting' ? 'Подключаю Яндекс…' : 'Яндекс отключён'}
+                  </strong>
+                  <span>
+                    {voice.connectionStatus === 'connecting'
+                      ? 'Подождите немного'
+                      : 'Нажмите, чтобы подключить'}
+                  </span>
+                </button>
+              </div>
+            )}
+          {active && isFeed && !recorded ? (
             <TripScreen key={active.id} order={active} state={s} dispatch={dispatch} />
           ) : (
             <>
@@ -548,38 +653,72 @@ export function Phone({
                   <DesignIcon name="menu" />
                 </a>
                 <button
-                  className={`phone-assistant-status ${voice?.enabled && (voice.listening || voice.processing || answering) ? 'engaged' : ''}`}
-                  aria-label={answering && responseOrder ? 'Открыть заказ' : 'Говорить'}
+                  className={`phone-assistant-status ${activeAssistant ? 'engaged' : ''} ${disconnected ? 'disconnected' : ''}`}
+                  data-assistant-state={assistantState}
+                  data-connection-status={voice?.connectionStatus}
+                  aria-busy={voice?.connectionStatus === 'connecting' || assistantState === 'evaluating'}
+                  aria-label={
+                    voice?.connectionStatus === 'idle'
+                      ? 'Подключить Яндекс'
+                      : connecting
+                        ? 'Подключаю Яндекс'
+                        : assistantState === 'recommending'
+                          ? 'Открыть рекомендованный заказ'
+                          : 'Говорить'
+                  }
                   title={voice?.label}
-                  disabled={Boolean(voice && !voice.supported)}
+                  disabled={connecting || Boolean(voice && !voice.supported)}
                   onClick={() => {
-                    if (answering && responseOrder) {
+                    if (voice?.connectionStatus === 'idle') {
+                      voice.onToggle()
+                      return
+                    }
+                    if (voice?.connectionStatus === 'connecting') return
+                    if (assistantState === 'recommending' && recommendation) {
                       voice?.onStopSpeaking?.()
-                      dispatch({ type: 'select', id: responseOrder.id })
+                      dispatch({ type: 'select', id: recommendation.id })
                     } else if (voice?.enabled) voice.onSpeak?.()
                     else voice?.onToggle()
                   }}
                 >
-                  {voice?.enabled && voice.processing ? (
+                  {disconnected ? (
+                    <span role="status">
+                      <strong>Яндекс отключён</strong>
+                      <small>Нажмите, чтобы подключить</small>
+                    </span>
+                  ) : connecting ? (
+                    <span role="status">
+                      <strong>Подключаю Яндекс…</strong>
+                      <small>Подождите немного</small>
+                    </span>
+                  ) : assistantState === 'evaluating' ? (
                     <>
-                      <img className="phone-spinner" src="/voice/spinner.svg" alt="" />
+                      <span className="phone-spinner-slot" aria-hidden="true">
+                        <span className="phone-spinner-scale">
+                          <img className="phone-spinner" src="/voice/spinner.svg" alt="" />
+                        </span>
+                      </span>
                       <strong>Проверяю заказы</strong>
                     </>
-                  ) : voice?.enabled && voice.listening ? (
+                  ) : assistantState === 'listening' ? (
                     <>
                       <strong>Слушаю</strong>
                       <VoiceWave />
                     </>
-                  ) : answering ? (
+                  ) : assistantState === 'recommending' && recommendation ? (
                     <span role="status">
                       <strong>
-                        {responseOrder ? `${responseOrder.customer} · ${responseOrder.price} ₽` : 'Отвечаю'}
+                        {recommendation.customer} · {recommendation.price} ₽
                       </strong>
                       <small>
-                        {responseOrder
-                          ? `~${responseOrder.tripKm.toLocaleString('ru-RU')} км · Рекомендация`
-                          : response?.text}
+                        ~{recommendation.tripKm.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} км ·
+                        Рекомендация
                       </small>
+                    </span>
+                  ) : assistantState === 'replying' ? (
+                    <span role="status">
+                      <strong>Отвечаю</strong>
+                      <small>{response?.text}</small>
                     </span>
                   ) : (
                     <span>
@@ -590,32 +729,32 @@ export function Phone({
                 </button>
                 {voice && (
                   <button
-                    className={`phone-round-button ${voice.enabled && (voice.listening || voice.processing || answering) ? 'enabled' : ''}`}
+                    className={`phone-round-button ${activeAssistant ? 'enabled' : ''}`}
                     aria-label={
-                      voice.enabled && (voice.listening || voice.processing)
-                        ? 'Отмена'
-                        : answering
-                          ? 'Закрыть ответ'
-                          : 'Дима: голосовое управление лентой'
+                      assistantState === 'recommending'
+                        ? 'Закрыть рекомендацию'
+                        : assistantState === 'listening' || assistantState === 'evaluating'
+                          ? 'Отмена'
+                          : assistantState === 'replying'
+                            ? 'Закрыть ответ'
+                            : 'Дима: голосовое управление лентой'
                     }
                     title={voice.label}
                     aria-pressed={voice.enabled}
                     disabled={!voice.supported}
-                    onClick={
-                      voice.listening || voice.processing
-                        ? voice.onCancel
-                        : answering
-                          ? voice.onStopSpeaking
-                          : voice.onToggle
-                    }
+                    onClick={() => {
+                      if (assistantState === 'recommending' && recommendation) {
+                        voice.onStopSpeaking?.()
+                        dispatch({ type: 'close', id: recommendation.id, generation: s.generation })
+                      } else if (assistantState === 'listening' || assistantState === 'evaluating')
+                        voice.onCancel?.()
+                      else if (assistantState === 'replying') voice.onStopSpeaking?.()
+                      else voice.onToggle()
+                    }}
                   >
                     <img
                       className="phone-design-icon"
-                      src={
-                        voice.enabled && (voice.listening || voice.processing || answering)
-                          ? '/voice/assistant-close.svg'
-                          : '/voice/microphone.svg'
-                      }
+                      src={activeAssistant ? '/voice/assistant-close.svg' : '/voice/microphone.svg'}
                       alt=""
                     />
                   </button>
@@ -624,13 +763,15 @@ export function Phone({
               <div className="phone-content" inert={Boolean(modal)}>
                 {s.tab === 'feed' || s.tab === 'priority' ? (
                   <>
+                    {recordedNotices?.map(({ at, orderId, price }) => (
+                      <div className="phone-tab-note" key={`${at}:${orderId}`}>
+                        Смарт-уведомление · заказ #{orderId} · {price} ₽
+                      </div>
+                    ))}
                     {(s.settings.minPrice > 0 || s.settings.maxPickup > 0) && (
                       <div className="phone-tab-note" role="status">
                         {filterSummary(s.settings)} · найдено {feed.length}
                       </div>
-                    )}
-                    {s.tab === 'priority' && (
-                      <div className="phone-tab-note">Заказы по убыванию ожидаемого дохода</div>
                     )}
                     {pendingBid && (
                       <div className="phone-active-order" role="status">
@@ -647,12 +788,34 @@ export function Phone({
                         </small>
                       </div>
                     )}
+                    {bestOrders.length > 0 && (
+                      <section className="phone-best-orders" aria-labelledby="phone-best-orders-title">
+                        <h2 id="phone-best-orders-title">Выгодные заказы</h2>
+                        {bestOrders.map(({ order, score }) => {
+                          const number = cards.find((card) => card.order.id === order.id)?.number
+                          return (
+                            <button
+                              type="button"
+                              key={order.id}
+                              aria-label={`Открыть выгодный заказ ${order.id}, ${score.rate} ₽/ч`}
+                              onClick={() => dispatch({ type: 'select', id: order.id })}
+                            >
+                              <span>{number === undefined ? `Заказ #${order.id}` : `Заказ №${number}`}</span>
+                              <strong>{score.rate.toLocaleString('ru-RU')} ₽/ч</strong>
+                            </button>
+                          )
+                        })}
+                      </section>
+                    )}
                     {cards.map(({ order: o, number, recommended }) => {
                       const score = estimate(o, s.settings)
                       return (
                         <article
                           key={o.id}
                           className={`phone-feed-card ${score.tier} ${recommended ? 'recommended' : ''}`}
+                          data-order-id={o.id}
+                          aria-label={`Заказ №${number}${recommended ? ' · рекомендован Димой' : ''}`}
+                          title={`Оценка модели: ${score.rate} ₽/ч, после расходов ${Math.round(score.profit)} ₽`}
                         >
                           <button
                             className="phone-feed-open"
@@ -670,6 +833,12 @@ export function Phone({
                               </p>
                             )}
                           </button>
+                          {s.modalReason === 'profitable' && s.modalId === o.id && (
+                            <span className="phone-visually-hidden" role="status">
+                              <strong>Дима рекомендует этот заказ</strong>. Взять или пропустить? Жду вашего
+                              решения.
+                            </span>
+                          )}
                         </article>
                       )
                     })}

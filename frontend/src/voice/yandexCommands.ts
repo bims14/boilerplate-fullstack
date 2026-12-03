@@ -1,9 +1,16 @@
-import { estimate, phoneReducer, rankedOrders, type PhoneAction, type PhoneState } from './model'
+import {
+  estimate,
+  phoneReducer,
+  rankedOrders,
+  recordedOrders,
+  type PhoneAction,
+  type PhoneState,
+} from './model'
 import { parseFastCommand } from './speech'
 import type { VoiceDecision } from './DuplexVoice'
 
 export type YandexScreenMode =
-  'feed' | 'order_card' | 'smart_notification' | 'bidding' | 'pickup' | 'trip' | 'inactive'
+  'feed' | 'order_card' | 'smart_notification' | 'recommendation' | 'bidding' | 'pickup' | 'trip' | 'inactive'
 export function yandexVoiceContext(state: PhoneState) {
   const pending = state.orders.find((o) => o.status === 'bid')
   const selected = rankedOrders(state).find((o) => o.id === state.modalId)
@@ -14,22 +21,28 @@ export function yandexVoiceContext(state: PhoneState) {
     : pending
       ? 'bidding'
       : selected && state.modalUntil !== undefined && state.time < state.modalUntil
-        ? 'smart_notification'
+        ? state.modalReason === 'profitable'
+          ? 'recommendation'
+          : 'smart_notification'
         : selected && state.modalUntil === undefined
           ? 'order_card'
           : state.tab === 'feed' || state.tab === 'priority'
             ? 'feed'
             : 'inactive'
-  const defaultOrder =
-    screen_mode === 'smart_notification' || screen_mode === 'order_card' ? selected : undefined
-  const order_actions_enabled = ['feed', 'order_card', 'smart_notification'].includes(screen_mode)
+  const defaultOrder = ['smart_notification', 'recommendation', 'order_card'].includes(screen_mode)
+    ? selected
+    : undefined
+  const order_actions_enabled = ['feed', 'order_card', 'smart_notification', 'recommendation'].includes(
+    screen_mode,
+  )
   return {
     screen_mode,
     generation: state.generation,
     active_order_id: defaultOrder?.id ?? null,
     active_order_revision: defaultOrder ? (defaultOrder.bidAttempt ?? 0) : null,
     order_reference_required: screen_mode === 'feed',
-    wake_word_required: screen_mode !== 'smart_notification',
+    wake_word_required:
+      !state.scenario?.semifinal && !['smart_notification', 'recommendation'].includes(screen_mode),
     order_actions_enabled,
     allowed_commands: order_actions_enabled
       ? [
@@ -46,8 +59,10 @@ export function yandexVoiceContext(state: PhoneState) {
           'RESET_FILTERS',
           'EARNINGS',
         ]
-      : ['STOP'],
-    orders: rankedOrders(state).map((o, i) => ({
+      : state.scenario?.semifinal
+        ? ['STOP', 'FILTER', 'RESET_FILTERS', 'EARNINGS']
+        : ['STOP'],
+    orders: (recordedOrders(state) ?? rankedOrders(state)).map((o, i) => ({
       number: i + 1,
       id: o.id,
       revision: o.bidAttempt ?? 0,
@@ -64,6 +79,7 @@ export interface YandexBinding {
   activeOffer: boolean
   mode: YandexScreenMode
   orders: { id: string; revision: number; price: number }[]
+  spokenOffer?: { id: string; revision: number; price: number }
 }
 export interface YandexCommandResult {
   ok: boolean
@@ -75,12 +91,22 @@ export interface YandexCommandResult {
 
 export function captureYandexBinding(state: PhoneState): YandexBinding {
   const context = yandexVoiceContext(state)
+  const recorded = recordedOrders(state)
+  const lastSpoken = state.scenario?.semifinal ? state.lastSpokenOrderId : undefined
+  const orders = (recorded ?? rankedOrders(state)).map((o) => ({
+    id: o.id,
+    revision: o.bidAttempt ?? 0,
+    price: o.price,
+  }))
   return {
     generation: state.generation,
-    orderId: context.active_order_id ?? undefined,
+    orderId: state.scenario?.semifinal ? lastSpoken : (context.active_order_id ?? undefined),
+    ...(state.lastSpokenOffer ? { spokenOffer: state.lastSpokenOffer } : {}),
     mode: context.screen_mode,
-    activeOffer: context.screen_mode === 'smart_notification',
-    orders: rankedOrders(state).map((o) => ({ id: o.id, revision: o.bidAttempt ?? 0, price: o.price })),
+    activeOffer: state.scenario?.semifinal
+      ? Boolean(lastSpoken && context.order_actions_enabled)
+      : ['smart_notification', 'recommendation'].includes(context.screen_mode),
+    orders,
   }
 }
 
@@ -97,13 +123,15 @@ export async function executeYandexCommand(
   signal = AbortSignal.any([signal, AbortSignal.timeout(8000)])
   const reject = (message: string, silent = false): YandexCommandResult => ({ ok: false, message, silent })
   const currentContext = () => yandexVoiceContext(getState())
+  const semifinal = Boolean(getState().scenario?.semifinal)
   const sameContext = () =>
     currentContext().screen_mode === binding.mode &&
     currentContext().active_order_id === (binding.orderId ?? null)
-  if (signal.aborted || getState().generation !== binding.generation || !sameContext())
+  if (signal.aborted || getState().generation !== binding.generation)
     return reject('Сессия уже завершена.', true)
   const addressed = /^дима(?:[\s,.:!?]+|$)/i.test(text.trim())
-  if (!binding.activeOffer && !addressed) return reject('Нет обращения к помощнику', true)
+  if (!semifinal && !binding.activeOffer && !addressed) return reject('Нет обращения к помощнику', true)
+  if (semifinal && !getState().running) return reject('Смена не идёт.', true)
   const normalized = text
     .trim()
     .toLowerCase()
@@ -111,20 +139,51 @@ export async function executeYandexCommand(
     .replace(/[.!?]+$/, '')
     .trim()
   if (/^(стоп|остановись)$/.test(normalized)) return { ok: true, message: '', silent: true }
-  if (!currentContext().order_actions_enabled) return reject('Сейчас действия с заказами недоступны.', true)
+  if (!semifinal && !currentContext().order_actions_enabled)
+    return reject('Сейчас действия с заказами недоступны.', true)
   if (/^повтори(?: заказ)?$/.test(normalized)) {
-    if (binding.mode === 'feed')
+    if (binding.mode === 'feed' && (!semifinal || !binding.orderId))
       return { ...reject('Укажите номер заказа и повторите команду.'), clarification: true }
     return { ok: true, message: '', repeat: true, silent: true }
   }
   const intent = parseFastCommand(text)
   if (!intent.kind) return reject('Не понял команду. Повторите, указав заказ и действие.')
   const requiresOrder = ['accept', 'skip', 'bid', 'select', 'announce', 'suggest'].includes(intent.kind)
-  if (requiresOrder && binding.mode === 'feed' && intent.orderIndex === undefined)
-    return { ...reject('Укажите номер заказа и повторите команду.'), clarification: true }
-  const target =
+  if (requiresOrder && !currentContext().order_actions_enabled)
+    return reject('Сейчас действия с заказами недоступны.', true)
+  if (requiresOrder && !semifinal && !sameContext()) {
+    const order = getState().orders.find((o) => o.id === binding.orderId)
+    const unavailable =
+      binding.orderId && (!order || order.status !== 'feed' || order.expires <= getState().time)
+    return {
+      ...reject(
+        unavailable
+          ? 'Этот заказ уже недоступен. Выберите другой.'
+          : 'Контекст заказа изменился. Повторите команду.',
+      ),
+      clarification: true,
+    }
+  }
+  if (
+    requiresOrder &&
+    binding.mode === 'feed' &&
+    (!semifinal || !binding.orderId) &&
     intent.orderIndex === undefined
-      ? binding.orders.find((o) => o.id === binding.orderId)
+  ) {
+    const revoked = getState().logs.find((l) => l.details?.event === 'offer_revoked')
+    if (
+      revoked &&
+      getState().time >= revoked.at &&
+      getState().time - revoked.at <= 3 &&
+      revoked.details?.reason === 'order_unavailable'
+    )
+      return { ...reject('Этот заказ уже недоступен. Укажите другой заказ.'), clarification: true }
+    return { ...reject('Укажите номер заказа и повторите команду.'), clarification: true }
+  }
+  const target = !requiresOrder
+    ? undefined
+    : intent.orderIndex === undefined
+      ? (binding.spokenOffer ?? binding.orders.find((o) => o.id === binding.orderId))
       : binding.orders[intent.orderIndex - 1]
   const valid = () => {
     const state = getState(),
@@ -132,9 +191,10 @@ export async function executeYandexCommand(
     return (
       !signal.aborted &&
       state.generation === binding.generation &&
-      sameContext() &&
-      !state.activeId &&
-      !state.orders.some((o) => o.status === 'bid') &&
+      (!requiresOrder ||
+        (!state.activeId &&
+          !state.orders.some((o) => o.status === 'bid') &&
+          (semifinal ? state.running : sameContext()))) &&
       (!target ||
         Boolean(
           order &&
@@ -144,7 +204,9 @@ export async function executeYandexCommand(
           order.price === target.price &&
           estimate(order, state.settings).fits,
         )) &&
-      (!binding.activeOffer ||
+      (semifinal ||
+        !requiresOrder ||
+        !binding.activeOffer ||
         (state.modalId === binding.orderId &&
           state.modalUntil !== undefined &&
           state.time < state.modalUntil))

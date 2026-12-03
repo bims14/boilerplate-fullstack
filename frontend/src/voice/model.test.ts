@@ -80,10 +80,10 @@ describe('phone order simulator', () => {
     const great = phoneReducer(s, { type: 'inject', kind: 'great' })
     expect(great.modalId).toBe(great.orders[2].id)
     expect(estimate(great.orders[2], great.settings).tier).toBe('great')
-    expect(great.modalUntil).toBe(8)
+    expect(great.modalUntil).toBe(great.orders[2].expires)
   })
   it('expires the notification at eight seconds without removing a still-available order', () => {
-    let s = phoneReducer(initialPhone(), { type: 'inject', kind: 'great' })
+    let s = phoneReducer(initialPhone(), { type: 'inject', kind: 'nearby' })
     const id = s.modalId
     s = phoneReducer(s, { type: 'toggle' })
     for (let i = 0; i < 8; i++) s = phoneReducer(s, { type: 'tick' })
@@ -276,9 +276,9 @@ describe('nearby smart offers', () => {
 
 describe('smart offer burst suppression', () => {
   it.each(['close', 'timeout', 'skip'] as const)('does not open a backlog after %s', (action) => {
-    let s = phoneReducer(initialPhone(), { type: 'inject', kind: 'great' })
+    let s = phoneReducer(initialPhone(), { type: 'inject', kind: 'nearby' })
     const shown = s.modalId!
-    s = phoneReducer(s, { type: 'inject', kind: 'great' })
+    s = phoneReducer(s, { type: 'inject', kind: 'nearby' })
     s = phoneReducer(s, { type: 'inject', kind: 'nearby' })
     expect(s.modalId).toBe(shown)
     const pendingIds = s.orders.slice(-2).map((o) => o.id)
@@ -298,14 +298,14 @@ describe('smart offer burst suppression', () => {
 })
 
 it('keeps the smart notification open while announcing and resumes its countdown afterwards', () => {
-  let s = phoneReducer(initialPhone(), { type: 'inject', kind: 'great' })
+  let s = phoneReducer(initialPhone(), { type: 'inject', kind: 'nearby' })
   const id = s.modalId
   s = phoneReducer(s, { type: 'toggle' })
   for (let i = 0; i < 8; i++) s = phoneReducer(s, { type: 'tick', holdOffer: true })
   expect(s.modalId).toBe(id)
   expect(s.modalUntil! - s.time).toBe(8)
   for (let i = 0; i < 8; i++) s = phoneReducer(s, { type: 'tick' })
-  expect(s.modalId).toBeUndefined()
+  expect(s.modalId).not.toBe(id)
 })
 
 it('keeps the short announcement concise and excludes comments from interruptible speech', () => {

@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { initialPhone, phoneReducer, visibleOrders, type PhoneAction } from './model'
 import { captureYandexBinding, executeYandexCommand, yandexVoiceContext } from './yandexCommands'
+import { importVoiceScenarios } from './importScenario'
 
 let state = initialPhone()
 let calls: { url: string; body: Record<string, unknown> }[]
@@ -202,3 +203,91 @@ it.each(['pickup', 'trip'] as const)('blocks order actions during %s', async (ph
   expect((await command('Дима, прими второй заказ')).ok).toBe(false)
   expect(calls).toHaveLength(0)
 })
+
+it.each(['взять', 'брать', 'беру', 'пропустить'])(
+  'binds a recommendation decision without an ordinal: %s',
+  async (text) => {
+    state = phoneReducer(state, { type: 'inject', kind: 'great' })
+    const id = state.modalId!
+    expect(yandexVoiceContext(state).screen_mode).toBe('recommendation')
+    const captured = captureYandexBinding(state)
+    expect((await command(text, captured)).ok).toBe(true)
+    expect(calls[0].body.order_id).toBe(id)
+    expect(state.orders.find((o) => o.id === id)?.status).toBe(text === 'пропустить' ? 'skipped' : 'accepted')
+    expect((await command(text, captured)).ok).toBe(false)
+  },
+)
+
+it('recognizes the earnings wording used in the acceptance scenario', async () => {
+  expect((await command('Дима, сколько я зарабатываю?')).ok).toBe(true)
+  expect(state.logs.find((l) => l.kind === 'assistant')?.text).toContain('Заработано')
+  expect(state.activeId).toBeUndefined()
+  expect(calls).toHaveLength(0)
+})
+
+it('binds a semifinal command to what was heard and still answers earnings during pickup', async () => {
+  const [scenario] = importVoiceScenarios({
+    'orders.csv':
+      'order_id,created_ts,from_zone,to_zone,trip_distance_m,trip_duration_s,passenger_price\n42,2025-12-01 09:00:00,1,2,2000,300,400\n43,2025-12-01 09:00:00,1,2,2000,300,800',
+    'feed_snapshots.csv':
+      'shift_id,driver_id,ts,driver_zone,order_ids,pickup_m\n1,2,2025-12-01 09:00:00,1,42;43,200;200',
+    'smart_notifications.csv': 'shift_id,driver_id,order_id,sent_ts,price,pickup_m',
+  })
+  apply({ type: 'load-scenario', scenario })
+  apply({ type: 'toggle', startedAt: 12345 })
+  expect(state.modalId).toBe('43')
+  apply({ type: 'diagnostic', text: 'Озвучено', details: { event: 'recommend', order_id: '42', price: 400 } })
+  expect((await command('бери')).ok).toBe(true)
+  expect(state.activeId).toBe('42')
+  expect((await command('сколько я зарабатываю')).ok).toBe(true)
+})
+
+it.each(['Дима очисти фильтр', 'Дима очисти фильтры', 'Дима сбрось фильтр'])(
+  'accepts the clear reset alias %s without order mutations',
+  async (text) => {
+    state.settings.minPrice = 999
+    expect((await command(text)).ok).toBe(true)
+    expect(state.settings.minPrice).not.toBe(999)
+    expect(calls).toHaveLength(0)
+  },
+)
+
+it('explains an expired bound order instead of reporting an ended session', async () => {
+  const order = visibleOrders(state)[0]
+  state.modalId = order.id
+  const binding = captureYandexBinding(state)
+  order.status = 'expired'
+  expect(await command('Дима бери', binding)).toMatchObject({
+    ok: false,
+    clarification: true,
+    message: expect.stringContaining('недоступен'),
+  })
+  expect(calls).toHaveLength(0)
+})
+
+it('refuses a short decision just after revocation without retargeting another order', async () => {
+  state.time = 26
+  apply({
+    type: 'diagnostic',
+    text: 'Предложение отозвано.',
+    details: { event: 'offer_revoked', order_id: 'gone', reason: 'order_unavailable' },
+  })
+  expect(await command('Дима бери')).toMatchObject({
+    ok: false,
+    clarification: true,
+    message: expect.stringContaining('недоступен'),
+  })
+  expect(calls).toHaveLength(0)
+  state.time = 30
+  expect(await command('Дима бери')).toMatchObject({ ok: false, message: expect.stringContaining('номер') })
+})
+
+it.each(['Дима сбылась фильтры', 'Дима сбылось фильтры'])(
+  'does not guess a filter action from corrupted transcription %s',
+  async (text) => {
+    const settings = { ...state.settings }
+    expect((await command(text)).ok).toBe(false)
+    expect(state.settings).toEqual(settings)
+    expect(calls).toHaveLength(0)
+  },
+)

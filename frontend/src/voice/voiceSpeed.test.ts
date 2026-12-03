@@ -68,3 +68,13 @@ it('distinguishes missing endpoints, interruptions and queued output without cou
     missingReasons: { response_interrupted: 1, waiting_for_output: 1, local_vad_unavailable: 1 },
   })
 })
+
+it('preserves the original empty-audio reason in either export order', () => {
+  const logs = [
+    log(1, { item_id: 'a', expects_response: true }),
+    log(2, { item_id: 'a', real_ts_missing_reason: 'empty_audio_response' }),
+    log(3, { item_id: 'a', real_ts_missing_reason: 'response_interrupted' }),
+  ]
+  for (const input of [logs, [...logs].reverse()])
+    expect(voiceSpeedStats(input).missingReasons).toEqual({ empty_audio_response: 1 })
+})

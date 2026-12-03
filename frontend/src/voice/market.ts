@@ -18,6 +18,8 @@ interface HistoricalOffer {
   tripKm: number
   tripMin: number
   market: MarketContext | null
+  economics?: { nextWait: number }
+  expiresAt?: number
 }
 
 export interface MarketReplayFrame {

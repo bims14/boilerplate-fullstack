@@ -758,6 +758,295 @@
 }
 
 /* Driver feed and assistant states from the supplied Figma screens. */
+.phone-order-overlay .phone-offer-dialog {
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 12px;
+  container: order-screen / inline-size;
+}
+.phone-order-map {
+  position: relative;
+  flex: 1 0 240px;
+  min-height: 240px;
+  overflow: hidden;
+  background: #f7f8ee;
+  container-type: inline-size;
+}
+.phone-order-map-canvas {
+  position: absolute;
+  width: 390px;
+  height: 394px;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%) scale(min(1, calc(100cqw / 390px)));
+  transform-origin: top center;
+}
+.phone-order-map-base,
+.phone-order-map-route {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+}
+.phone-order-map-label {
+  position: absolute;
+  white-space: nowrap;
+  color: #534d3d;
+  font-size: 23.189px;
+  line-height: normal;
+}
+.phone-order-map-label.saysar {
+  left: 17.92px;
+  top: 63.24px;
+}
+.phone-order-map-label.city {
+  left: 265.62px;
+  top: 16.86px;
+  color: #a39e90;
+  font-size: 43.216px;
+}
+.phone-order-map-label.district {
+  left: -14.76px;
+  top: 273px;
+}
+.phone-order-map-label.suburb {
+  left: 129.65px;
+  top: 390px;
+  color: #504938;
+  font-size: 26.351px;
+}
+.phone-order-map > h2 {
+  position: absolute;
+  top: 7.38px;
+  left: 0;
+  right: 0;
+  margin: 0;
+  color: #343a42;
+  font-size: 27.405px;
+  line-height: 32.676px;
+  text-align: center;
+  font-weight: 700;
+}
+.phone-order-map-car {
+  position: absolute;
+  left: 238.22px;
+  top: 95.92px;
+  width: 33.73px;
+  height: 33.73px;
+}
+.phone-order-map-car img {
+  position: absolute;
+  max-width: none;
+}
+.phone-order-map-car img:last-child {
+  left: 10.85px;
+  top: 11.83px;
+}
+.phone-order-map-point {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 23.189px;
+  height: 23.189px;
+  border-radius: 8.432px;
+  color: white;
+  font-size: 11.595px;
+  line-height: 14.757px;
+}
+.phone-order-map-point.pickup {
+  left: 207.65px;
+  top: 213.97px;
+  background: #29a2ff;
+}
+.phone-order-map-point.destination {
+  left: 123.32px;
+  top: 318.32px;
+  background: #09a216;
+}
+.phone-order-map-estimate {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 61.135px;
+  color: white;
+  font-size: 14.757px;
+  line-height: 21.081px;
+}
+.phone-order-map-estimate.pickup {
+  left: 188.68px;
+  top: 147.57px;
+}
+.phone-order-map-estimate.destination {
+  left: 104.35px;
+  top: 252.97px;
+}
+.phone-order-map-estimate > div {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 4.216px 4.216px 4.216px 5.27px;
+  border-radius: 4.216px;
+  background: #29a2ff;
+}
+.phone-order-map-estimate.destination > div {
+  background: #09a216;
+}
+.phone-order-map-attribution {
+  position: absolute;
+  top: 382.62px;
+  left: 10.54px;
+  color: var(--phone-muted);
+  font-size: 9.486px;
+  line-height: 13.703px;
+  text-decoration: underline;
+}
+.phone-order-overlay .phone-offer-body {
+  flex-shrink: 0;
+}
+.phone-order-overlay .phone-order-info {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 12px 16px;
+  min-height: 0;
+  background: var(--phone-subtle);
+}
+.phone-order-overlay .phone-customer {
+  width: 74px;
+  padding: 0;
+  gap: 2px;
+}
+.phone-order-overlay .phone-customer small {
+  font-size: 11px;
+  line-height: 14px;
+}
+.phone-order-overlay .phone-customer small:last-child {
+  display: flex;
+}
+.phone-order-overlay .phone-customer .phone-customer-age {
+  display: none;
+}
+.phone-order-overlay .phone-addresses {
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.phone-order-overlay .phone-addresses > strong,
+.phone-order-overlay .phone-addresses > p {
+  position: relative;
+  padding: 4px 0 4px 26px;
+  margin: 0;
+  font-size: 16px;
+  line-height: 21px;
+}
+.phone-order-overlay .phone-addresses > p {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.phone-order-overlay .phone-addresses i {
+  top: 50%;
+  transform: translateY(-50%);
+}
+.phone-order-overlay .phone-price {
+  padding-left: 26px;
+  margin-top: 0;
+  gap: 7px;
+}
+.phone-order-overlay .phone-price strong {
+  color: var(--phone-ink);
+  font-size: 26.4px;
+  line-height: 31.2px;
+  font-weight: 700;
+}
+.phone-order-benefit {
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: #cdf794;
+  font-size: 11px;
+  line-height: 14px;
+}
+.phone-order-overlay .phone-order-distances {
+  display: none;
+}
+.phone-order-overlay .phone-comment {
+  padding: 0 0 0 26px;
+  margin: 0 !important;
+  color: var(--phone-muted);
+  font-size: 12px !important;
+  line-height: 16px;
+}
+.phone-order-overlay .phone-offer-actions {
+  padding: 12px 16px 0;
+}
+.phone-order-overlay .phone-bid-caption {
+  margin: 12px 0 8px;
+  font-size: 16px;
+  line-height: 22px;
+  text-align: left;
+}
+.phone-order-overlay .phone-bids {
+  grid-template-columns: 1.4fr repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.phone-order-overlay .phone-bids button {
+  background: var(--phone-subtle);
+  font-size: 18px;
+  font-weight: 600;
+  min-height: 48px;
+}
+.phone-order-overlay .phone-bids button.preferred {
+  background: var(--phone-action);
+}
+.phone-bid-options-footer {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  min-height: 44px;
+}
+.phone-fare-explanation {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 107px;
+  min-height: 32px;
+  padding: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  background: transparent;
+}
+.phone-own-price {
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
+  font-size: 16px;
+  line-height: 22px;
+  text-decoration: underline;
+}
+.phone-order-overlay .phone-close {
+  margin-top: 0;
+}
+.phone-order-overlay .phone-custom-price {
+  margin: 0 0 12px;
+}
+@container order-screen (max-width: 320px) {
+  .phone-order-overlay .phone-order-info {
+    grid-template-columns: 48px minmax(0, 1fr);
+    padding: 12px;
+  }
+  .phone-order-overlay .phone-customer {
+    width: 48px;
+  }
+  .phone-order-overlay .phone-bids {
+    gap: 4px;
+  }
+  .phone-order-overlay .phone-bids button {
+    font-size: 15px;
+  }
+}
 .phone-visually-hidden {
   position: absolute;
   width: 1px;
@@ -1021,8 +1310,12 @@
   padding: 12px 16px;
   border: 0;
 }
+.phone-app-bar .phone-round-button {
+  border-width: 1px;
+}
 .phone-assistant-status {
-  flex: 1;
+  flex: 1 1 0%;
+  width: 0;
   min-width: 0;
   height: 44px;
   display: flex;
@@ -1034,6 +1327,7 @@
   background: var(--phone-subtle);
   color: var(--phone-ink);
   text-align: center;
+  overflow: hidden;
 }
 .phone-assistant-status.engaged,
 .phone-round-button.enabled {
@@ -1047,6 +1341,9 @@
   font-size: 14px;
   line-height: 20px;
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .phone-assistant-status small {
   display: block;
@@ -1058,6 +1355,7 @@
   white-space: nowrap;
 }
 .phone-assistant-status > span {
+  max-width: 100%;
   min-width: 0;
 }
 .phone-voice-wave {
@@ -1088,6 +1386,37 @@
 .phone-content {
   background: var(--phone-subtle);
   padding: 12px 0 146px;
+  scrollbar-width: none;
+}
+.phone-content::-webkit-scrollbar {
+  display: none;
+}
+.phone-best-orders {
+  margin: 0 0 8px;
+  padding: 8px 16px;
+  background: white;
+  border-block: 1px solid var(--phone-line);
+}
+.phone-best-orders h2 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.phone-best-orders button {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 0;
+  color: inherit;
+  font-size: 13px;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--phone-line);
+}
+.phone-best-orders button strong {
+  white-space: nowrap;
 }
 .phone-feed-card,
 .phone-feed-card.good,
@@ -1098,6 +1427,10 @@
 }
 .phone-feed-card.recommended {
   border-color: var(--phone-action);
+  border-width: 2px 0;
+}
+.phone-feed-card.recommended .phone-feed-open {
+  padding-block: 7px;
 }
 .phone-feed-open {
   min-height: 0;
@@ -1172,6 +1505,10 @@
   font-size: 12px;
   line-height: 16px;
   white-space: nowrap;
+}
+.phone-feed-journey {
+  display: grid;
+  gap: 4px;
 }
 .phone-feed-route i {
   display: grid;
@@ -1447,4 +1784,170 @@
     aspect-ratio: 390 / 844;
     max-height: 866px;
   }
+}
+
+.phone-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.phone-assistant-status strong {
+  font-weight: 590;
+}
+.phone-assistant-status .phone-voice-wave i {
+  border-radius: 1px;
+  animation-name: phone-voice-pulse;
+}
+@keyframes phone-voice-pulse {
+  to {
+    opacity: 0.55;
+  }
+}
+.phone-spinner-slot {
+  position: relative;
+  display: block;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+.phone-spinner-scale {
+  display: block;
+  width: 22px;
+  height: 22px;
+  transform: scale(0.7272727273);
+  transform-origin: top left;
+}
+
+.phone-connection-banner {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+  background: #fff0dc;
+  color: #704500;
+  text-align: center;
+  cursor: pointer;
+}
+.phone-connection-banner strong {
+  font-size: 13px;
+}
+.phone-connection-banner span {
+  font-size: 12px;
+}
+.phone-connection-banner:disabled {
+  cursor: progress;
+  opacity: 1;
+}
+.phone-connection-banner:focus-visible {
+  outline: 2px solid #704500;
+  outline-offset: -3px;
+}
+.phone-app-bar > .phone-round-button {
+  flex: 0 0 44px;
+}
+
+.phone-connection-notice {
+  flex: 0 0 auto;
+  min-width: 0;
+  width: 100%;
+}
+
+/* Uploaded scenarios describe zones rather than precise map coordinates. */
+.phone-zone-map {
+  min-height: 250px;
+  isolation: isolate;
+  background: #e9eee2;
+}
+.phone-zone-map-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.85;
+}
+.phone-zone-map-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #ffffffdc, transparent 40%, #ffffff50);
+}
+.phone-zone-map-line {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.phone-zone-map-line path {
+  fill: none;
+  stroke: #77b846;
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 8 6;
+  filter: drop-shadow(0 1px 2px #ffffff);
+}
+.phone-zone-map-stop {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 58%;
+  padding: 5px 10px 5px 5px;
+  border: 1px solid #ffffff;
+  border-radius: 22px;
+  background: #fffffff2;
+  box-shadow: 0 3px 14px #334c2820;
+}
+.phone-zone-map-stop.pickup {
+  left: 10%;
+  top: 62%;
+}
+.phone-zone-map-stop.destination {
+  right: 7%;
+  top: 32%;
+}
+.phone-zone-map-stop > span {
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #48a8e7;
+  color: #fff;
+  font-weight: 700;
+}
+.phone-zone-map-stop.destination > span {
+  background: #78ba40;
+}
+.phone-zone-map-stop strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.phone-zone-map-caption {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  padding: 3px 8px;
+  border-radius: 10px;
+  background: #ffffffd9;
+  color: #687260;
+  font-size: 10px;
+}
+
+.phone-assistant-status.disconnected {
+  background: #fff0dc;
+  color: #704500;
 }

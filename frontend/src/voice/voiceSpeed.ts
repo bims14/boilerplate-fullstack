@@ -4,7 +4,7 @@ export function voiceSpeedStats(logs: PhoneLog[]) {
   const samples = new Map<string, number>(),
     expected = new Set<string>(),
     reasons = new Map<string, string>()
-  for (const log of logs) {
+  for (const log of [...logs].sort((a, b) => a.id - b.id)) {
     const d = log.details
     if (log.kind !== 'diagnostic' || d?.provider !== 'yandex') continue
     const key = typeof d.item_id === 'string' ? `${d.session_id ?? ''}:${d.item_id}` : undefined
@@ -38,7 +38,7 @@ export function voiceSpeedStats(logs: PhoneLog[]) {
     missingReasons[reason] = (missingReasons[reason] ?? 0) + 1
   }
   return {
-    last: values[0],
+    last: values.at(-1),
     median,
     count: n,
     unmeasured: missing.length,

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { Phone } from './Phone'
+import { importVoiceScenarios } from './importScenario'
 import { initialPhone, phoneReducer, quickBidPrices, roundFare } from './model'
 
 const voiceState = () => ({
@@ -22,26 +23,66 @@ it('filters by pickup distance and labels pickup separately from trip length', (
   expect(card.getByLabelText('Подача 0,7 км')).toBeInTheDocument()
   expect(card.getByLabelText('Поездка 3,2 км')).toBeInTheDocument()
 })
+it('shows up to five profitable orders by hourly income without reordering the recorded feed', () => {
+  const fares = [300, 800, 550, 450, 970, 700, 400, 1]
+  const ids = fares.map((_, index) => String(index + 1))
+  const [scenario] = importVoiceScenarios({
+    'orders.csv': [
+      'order_id,created_ts,from_zone,to_zone,trip_distance_m,trip_duration_s,passenger_price',
+      ...fares.map((fare, index) => `${ids[index]},2025-12-01 09:00:00,1,2,1000,60,${fare}`),
+    ].join('\n'),
+    'feed_snapshots.csv':
+      'shift_id,driver_id,ts,driver_zone,order_ids,pickup_m\n' +
+      `1,2,2025-12-01 09:00:00,1,${ids.join(';')},${ids.map(() => '0').join(';')}`,
+    'smart_notifications.csv': 'shift_id,driver_id,order_id,sent_ts,price,pickup_m',
+  })
+  const state = phoneReducer(initialPhone(), { type: 'load-scenario', scenario })
+  const dispatch = vi.fn()
+  const { rerender } = render(<Phone state={state} dispatch={dispatch} />)
+  const best = within(screen.getByRole('region', { name: 'Выгодные заказы' }))
+  expect(best.getAllByRole('button').map((button) => button.querySelector('span')?.textContent)).toEqual([
+    'Заказ №5',
+    'Заказ №2',
+    'Заказ №6',
+    'Заказ №3',
+    'Заказ №4',
+  ])
+  expect(
+    screen
+      .getAllByRole('button', { name: /^Открыть заказ / })
+      .map((button) => button.getAttribute('aria-label')),
+  ).toEqual(ids.map((id) => `Открыть заказ ${id}`))
+  fireEvent.click(best.getByRole('button', { name: /^Открыть выгодный заказ 5,/ }))
+  expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: '5' })
+
+  const filtered = phoneReducer(state, { type: 'settings', settings: { minPrice: 950 } })
+  rerender(<Phone state={filtered} dispatch={dispatch} />)
+  expect(best.getAllByRole('button')).toHaveLength(1)
+  expect(screen.getAllByRole('button', { name: /^Открыть заказ / })).toHaveLength(8)
+})
 it('shows the recommended order first while preserving the numbers used by voice commands', () => {
   const initial = initialPhone()
   const [first, second] = initial.orders
-  const state = { ...initial, focusId: second.id }
+  const state = phoneReducer(initial, { type: 'inject', kind: 'great' })
   const dispatch = vi.fn()
   const voice = voiceState()
-  const { rerender } = render(<Phone state={state} dispatch={dispatch} voice={voice} />)
+  const { rerender } = render(<Phone state={initial} dispatch={dispatch} voice={voice} />)
 
   expect(screen.getAllByRole('button', { name: /Открыть заказ / })[0]).toHaveAccessibleName(
     `Открыть заказ ${first.id}`,
   )
 
   rerender(<Phone state={state} dispatch={dispatch} voice={{ ...voice, speaking: true }} />)
-  const [recommended, other] = screen.getAllByRole('button', { name: /Открыть заказ / })
-  expect(recommended).toHaveAccessibleName(`Открыть заказ ${second.id}`)
-  expect(recommended).toHaveTextContent('Заказ №2')
+  const [recommended, firstCard, secondCard] = screen.getAllByRole('button', { name: /Открыть заказ / })
+  expect(recommended).toHaveAccessibleName(`Открыть заказ ${state.modalId}`)
+  expect(recommended).toHaveTextContent('Заказ №3')
   expect(recommended).toHaveTextContent('Выгодно')
-  expect(other).toHaveTextContent('Заказ №1')
+  expect(firstCard).toHaveAccessibleName(`Открыть заказ ${first.id}`)
+  expect(firstCard).toHaveTextContent('Заказ №1')
+  expect(secondCard).toHaveAccessibleName(`Открыть заказ ${second.id}`)
+  expect(secondCard).toHaveTextContent('Заказ №2')
   fireEvent.click(recommended)
-  expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: second.id })
+  expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: state.modalId })
 })
 it('switches between all four assistant states with working controls', () => {
   const state = initialPhone(),
@@ -64,11 +105,12 @@ it('switches between all four assistant states with working controls', () => {
   expect(screen.getByText('Проверяю заказы')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
   expect(voice.onCancel).toHaveBeenCalledTimes(2)
-  rerender(<Phone state={state} dispatch={dispatch} voice={{ ...voice, speaking: true }} />)
+  const recommended = phoneReducer(state, { type: 'inject', kind: 'great' })
+  rerender(<Phone state={recommended} dispatch={dispatch} voice={{ ...voice, speaking: true }} />)
   expect(screen.getByText(/Рекомендация/)).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Открыть заказ' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Открыть рекомендованный заказ' }))
   expect(voice.onStopSpeaking).toHaveBeenCalledOnce()
-  expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: state.focusId })
+  expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: recommended.modalId })
 })
 it('shows the submitted bid on the waiting screen and can return to the feed', () => {
   const initial = initialPhone()
@@ -83,6 +125,31 @@ it('shows the submitted bid on the waiting screen and can return to the feed', (
   fireEvent.click(dialog.getByRole('button', { name: 'Закрыть предложение' }))
   expect(dispatch).toHaveBeenCalledWith({ type: 'close' })
 })
+it('shows the actual Yandex connection without changing the assistant text', () => {
+  const state = initialPhone()
+  const voice = voiceState()
+  const { rerender } = render(
+    <Phone state={state} dispatch={vi.fn()} voice={{ ...voice, connectionStatus: 'idle' }} />,
+  )
+  const status = screen.getByRole('button', { name: 'Подключить Яндекс' })
+  expect(status).not.toHaveClass('engaged')
+  expect(status).toHaveTextContent('Voice AssistantНажмите, чтобы говорить')
+  rerender(<Phone state={state} dispatch={vi.fn()} voice={{ ...voice, connectionStatus: 'connecting' }} />)
+  expect(status).toHaveClass('engaged')
+  expect(status).toHaveTextContent('Подключаю Яндекс')
+  expect(status).toHaveAttribute('aria-busy', 'true')
+  rerender(<Phone state={state} dispatch={vi.fn()} voice={{ ...voice, connectionStatus: 'listening' }} />)
+  expect(status).toHaveClass('engaged')
+  expect(status).toHaveTextContent('Voice AssistantНажмите, чтобы говорить')
+  rerender(
+    <Phone
+      state={state}
+      dispatch={vi.fn()}
+      voice={{ ...voice, connectionStatus: 'idle', listening: true }}
+    />,
+  )
+  expect(status).not.toHaveClass('engaged')
+})
 it('offers three percentage bids and rounds a custom price to tens', () => {
   const initial = initialPhone(),
     dispatch = vi.fn()
@@ -93,6 +160,13 @@ it('offers three percentage bids and rounds a custom price to tens', () => {
     fireEvent.click(dialog.getByRole('button', { name: `${price} ₽` }))
     expect(dispatch).toHaveBeenLastCalledWith({ type: 'bid', id: state.modalId, price })
   }
+  expect(dialog.getByRole('button', { name: '380 ₽' })).toBeInTheDocument()
+  expect(dialog.queryByText('Ориентир встречной цены · 270 ₽')).not.toBeInTheDocument()
+  fireEvent.click(dialog.getByRole('button', { name: 'Как рассчитана цена' }))
+  expect(dialog.getByText('Ориентир встречной цены · 270 ₽')).toBeInTheDocument()
+  expect(dialog.getByText(/первая быстрая ставка с надбавкой 5%/)).toBeInTheDocument()
+  fireEvent.click(dialog.getByRole('button', { name: 'Как рассчитана цена' }))
+  expect(dialog.queryByText('Ориентир встречной цены · 270 ₽')).not.toBeInTheDocument()
   expect(dialog.queryByLabelText('Своя цена, ₽')).not.toBeInTheDocument()
   fireEvent.click(dialog.getByRole('button', { name: 'Редактировать цену' }))
   fireEvent.change(dialog.getByLabelText('Своя цена, ₽'), { target: { value: '271' } })
@@ -108,7 +182,7 @@ it('closes a manual card and skips an automatically opened smart offer', () => {
   const { rerender } = render(<Phone state={manual} dispatch={dispatch} />)
   fireEvent.click(screen.getByRole('button', { name: 'Закрыть предложение' }))
   expect(dispatch).toHaveBeenLastCalledWith({ type: 'close' })
-  const smart = phoneReducer(initial, { type: 'inject', kind: 'great' })
+  const smart = phoneReducer(initial, { type: 'inject', kind: 'nearby' })
   rerender(<Phone state={smart} dispatch={dispatch} />)
   expect(screen.getByText('Смарт-уведомление')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Пропустить заказ' }))
@@ -124,6 +198,7 @@ it('shows the calculated fare and waits for confirmation after filling it in', (
   const dispatch = vi.fn()
   render(<Phone state={state} dispatch={dispatch} />)
   const dialog = within(screen.getByRole('dialog'))
+  fireEvent.click(dialog.getByRole('button', { name: 'Как рассчитана цена' }))
   expect(dialog.getByText('Ориентир встречной цены · 210 ₽')).toBeInTheDocument()
   expect(dialog.getByText(/Подача 1,9 мин \+ поездка 11,1 мин/)).toBeInTheDocument()
   fireEvent.click(dialog.getByRole('button', { name: 'Подставить 210 ₽' }))
@@ -164,4 +239,72 @@ it('opens the active trip screen with the route, contacts, completion and cancel
   expect(dispatch).toHaveBeenLastCalledWith({ type: 'complete' })
   fireEvent.click(trip.getByRole('button', { name: 'Отменить поездку' }))
   expect(dispatch).toHaveBeenLastCalledWith({ type: 'cancel-trip', id: order.id })
+})
+
+it('keeps the recommended order bound while waiting and closes only the recommendation', () => {
+  const s = phoneReducer(initialPhone(), { type: 'inject', kind: 'great' }),
+    dispatch = vi.fn(),
+    voice = voiceState()
+  s.focusId = s.orders[0].id
+  s.logs.unshift({ id: 900, at: 0, kind: 'assistant', text: 'Фильтры обновлены.', orderId: s.orders[0].id })
+  const { rerender } = render(<Phone state={s} dispatch={dispatch} voice={voice} />)
+  expect(screen.getByRole('button', { name: 'Открыть рекомендованный заказ' })).toHaveTextContent(
+    'Юлия · 250 ₽',
+  )
+  expect(screen.getByRole('article', { name: /рекомендован Димой/ })).toHaveAttribute(
+    'data-order-id',
+    s.modalId,
+  )
+  expect(screen.getByText('Выгодно')).toBeInTheDocument()
+  rerender(<Phone state={s} dispatch={dispatch} voice={{ ...voice, processing: true }} />)
+  expect(screen.getByText('Проверяю заказы')).toBeInTheDocument()
+  expect(screen.getByRole('article', { name: /рекомендован Димой/ })).toHaveAttribute(
+    'data-order-id',
+    s.modalId,
+  )
+  rerender(<Phone state={s} dispatch={dispatch} voice={{ ...voice, listening: true, processing: true }} />)
+  expect(screen.getByText('Слушаю')).toBeInTheDocument()
+  expect(screen.queryByText('Проверяю заказы')).not.toBeInTheDocument()
+  expect(screen.queryByRole('article', { name: /рекомендован Димой/ })).not.toBeInTheDocument()
+  rerender(<Phone state={s} dispatch={dispatch} voice={voice} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Закрыть рекомендацию' }))
+  expect(voice.onStopSpeaking).toHaveBeenCalledOnce()
+  expect(dispatch).toHaveBeenCalledWith({ type: 'close', id: s.modalId, generation: s.generation })
+  expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'skip' }))
+})
+
+it('does not present a generic reply as a recommendation for an unrelated focused order', () => {
+  render(<Phone state={initialPhone()} dispatch={vi.fn()} voice={{ ...voiceState(), speaking: true }} />)
+  expect(screen.getByText('Отвечаю')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Открыть рекомендованный заказ' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('article', { name: /рекомендован Димой/ })).not.toBeInTheDocument()
+})
+
+it('shows the disconnected state inside the assistant header and reconnects on click', () => {
+  const voice = {
+    ...voiceState(),
+    connectionStatus: 'idle' as const,
+    enabled: false,
+    error: 'Сессия Яндекса завершена.',
+  }
+  const { rerender } = render(<Phone state={initialPhone()} dispatch={vi.fn()} voice={voice} />)
+  const status = screen.getByRole('button', { name: 'Подключить Яндекс' })
+  expect(status).toHaveClass('phone-assistant-status', 'engaged', 'disconnected')
+  expect(status).toHaveTextContent('Яндекс отключён')
+  expect(status).toHaveTextContent('Нажмите, чтобы подключить')
+  fireEvent.click(status)
+  expect(voice.onToggle).toHaveBeenCalledOnce()
+  rerender(
+    <Phone state={initialPhone()} dispatch={vi.fn()} voice={{ ...voice, connectionStatus: 'connecting' }} />,
+  )
+  expect(screen.getByRole('button', { name: 'Подключаю Яндекс' })).toBeDisabled()
+  rerender(
+    <Phone
+      state={initialPhone()}
+      dispatch={vi.fn()}
+      voice={{ ...voice, connectionStatus: 'listening', error: '' }}
+    />,
+  )
+  expect(status).not.toHaveClass('disconnected')
+  expect(status).not.toHaveTextContent('Яндекс отключён')
 })

@@ -1,7 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import { normalizeSpeechEcho, speechRate, type SpeechModel, type SpeechSettings } from './speech'
+import { conciseSpeech, deliveryDetails, type SpeechPlaybackOptions } from './voiceDelivery'
 const base = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
-export function useSpeech() {
+export function useSpeech(onDiagnostic?: (text: string, details: Record<string, unknown>) => void) {
+  const diagnostic = useRef(onDiagnostic)
+  diagnostic.current = onDiagnostic
+  const delivery = useRef<{ id: string; started: boolean; done: boolean } | undefined>(undefined)
+  const emit = (event: string, details: Record<string, unknown>) =>
+    diagnostic.current?.(event, {
+      provider: 'tts',
+      captured_at: new Date().toISOString(),
+      client_perf_ms: performance.now(),
+      ...details,
+    })
+  function interrupt(reason: string) {
+    const d = delivery.current
+    if (d?.started && !d.done) {
+      d.done = true
+      emit('Озвучка прервана.', { event: 'speech_interrupted', utterance_id: d.id, reason })
+    }
+  }
   const cache = useRef(new Map<string, string>()),
     pending = useRef(new Map<string, Promise<string>>()),
     controllers = useRef(new Map<string, AbortController>()),
@@ -91,6 +109,7 @@ export function useSpeech() {
     }
   }
   function stop() {
+    interrupt('stopped')
     if (completion.current) narration.current.endedAt = performance.now()
     held.current = false
     warmGeneration.current++
@@ -109,13 +128,48 @@ export function useSpeech() {
     window.speechSynthesis?.resume?.()
     done?.()
   }
-  async function speak(text: string, settings: SpeechSettings, onFinished?: () => void) {
+  async function speak(
+    text: string,
+    settings: SpeechSettings,
+    onFinished?: () => void,
+    options: SpeechPlaybackOptions = {},
+  ) {
     stop()
+    text = conciseSpeech(text, options.detailed)
+    const d = { id: crypto.randomUUID(), started: false, done: false }
+    delivery.current = d
+    const allowed = () => options.offer?.profitable !== false && options.isCurrent?.() !== false
+    const started = () => {
+      if (!allowed()) {
+        emit('Устаревшая озвучка отклонена.', {
+          event: 'stale_announcement',
+          utterance_id: d.id,
+          order_id: options.offer?.orderId,
+          phase: 'output',
+        })
+        stop()
+        return
+      }
+      if (!d.started) {
+        d.started = true
+        emit('Начало озвучки.', {
+          ...deliveryDetails(d.id, text, options.offer, options.detailed),
+          order_id: options.offer?.orderId ?? options.orderId,
+          generation: options.offer?.generation ?? options.generation,
+          order_available: options.offer || options.orderId ? options.isCurrent?.() : undefined,
+          playback_start_perf_ms: performance.now(),
+        })
+      }
+    }
     narration.current = { text, endedAt: Infinity }
     let completed = false
     const finish = () => {
       if (completed) return
       completed = true
+      if (d.started && !d.done) {
+        d.done = true
+        emit('Озвучка завершена.', { event: 'speech_finished', utterance_id: d.id })
+      }
       narration.current.endedAt = performance.now()
       if (completion.current === finish) {
         completion.current = null
@@ -129,10 +183,16 @@ export function useSpeech() {
     const token = generation.current.value,
       start = performance.now()
     setError('')
-    if (!text.trim()) {
+    if (!text.trim() || !allowed()) {
       finish()
       return
     }
+    emit('Запрос озвучки.', {
+      event: 'speech_requested',
+      utterance_id: d.id,
+      order_id: options.offer?.orderId,
+      requested_text: text,
+    })
     if (settings.provider === 'browser') {
       if (!('speechSynthesis' in window)) {
         setError('В браузере нет синтеза речи')
@@ -144,10 +204,14 @@ export function useSpeech() {
       utterance.lang = 'ru-RU'
       utterance.rate = speechRate(settings.rate)
       utterance.onstart = () => {
-        if (token === generation.current.value) setLatency(Math.round(performance.now() - start))
+        if (token === generation.current.value) {
+          started()
+          setLatency(Math.round(performance.now() - start))
+        }
       }
       utterance.onend = finish
       utterance.onerror = () => {
+        if (token === generation.current.value) interrupt('playback_error')
         if (token === generation.current.value) setError('Не удалось озвучить текст браузером')
         finish()
       }
@@ -162,27 +226,44 @@ export function useSpeech() {
     try {
       const url = await prepare(text, settings.model)
       if (token !== generation.current.value || !mounted.current) return
+      if (!allowed()) {
+        emit('Устаревшая озвучка отклонена.', {
+          event: 'stale_announcement',
+          phase: 'before_playback',
+          utterance_id: d.id,
+          order_id: options.offer?.orderId,
+          order_available: false,
+        })
+        finish()
+        return
+      }
       const player = new Audio(url)
       player.playbackRate = speechRate(settings.rate)
       player.preservesPitch = true
       player.volume = ducked.current ? 0.2 : 1
       audio.current = player
       player.onplaying = () => {
-        if (token === generation.current.value) setLatency(Math.round(performance.now() - start))
+        if (token === generation.current.value) {
+          started()
+          setLatency(Math.round(performance.now() - start))
+        }
       }
       player.onended = finish
       player.onerror = () => {
+        if (token === generation.current.value) interrupt('playback_error')
         if (token === generation.current.value) setError('Не удалось воспроизвести аудио')
         finish()
       }
       if (!held.current) await player.play()
     } catch (err) {
+      if (token === generation.current.value) interrupt('playback_error')
       if (token === generation.current.value && mounted.current)
         setError(err instanceof Error ? err.message : 'Не удалось воспроизвести аудио')
       finish()
     }
   }
   function pause() {
+    interrupt('speech_detected')
     held.current = true
     audio.current?.pause()
     if (browserSpeaking.current) window.speechSynthesis?.pause?.()

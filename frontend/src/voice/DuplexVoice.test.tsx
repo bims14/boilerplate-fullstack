@@ -18,7 +18,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
 })
-function setup(action = 'UNKNOWN', delayed = false) {
+function setup(action = 'UNKNOWN', delayed = false, extra: Partial<DuplexVoiceProps> = {}) {
   let resolveSTT!: (value: unknown) => void
   let valid = true
   const fetcher = vi.fn(async (url: string, options: RequestInit) => {
@@ -63,6 +63,7 @@ function setup(action = 'UNKNOWN', delayed = false) {
     onPhase: vi.fn(),
     onClose: vi.fn(),
     onDiagnostic: vi.fn(),
+    ...extra,
   } as unknown as DuplexVoiceProps
   const view = render(<DuplexVoice {...props} />)
   return {
@@ -157,4 +158,19 @@ it.each(['STOP', 'REPEAT'])('handles %s without mutating the order', async (acti
   await waitFor(() => expect(s.speech.stop).toHaveBeenCalledOnce())
   expect(s.props.onDecision).not.toHaveBeenCalled()
   expect(s.speech.speak).toHaveBeenCalledTimes(action === 'REPEAT' ? 2 : 1)
+})
+
+it('keeps a silent nearby offer listening and waits beyond 44 seconds for an explicit decision', async () => {
+  vi.useFakeTimers()
+  try {
+    const s = setup('UNKNOWN', false, { silent: true, waitForDecision: true })
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(s.speech.speak).not.toHaveBeenCalled()
+    expect(s.props.onPhase).toHaveBeenCalledWith('listening')
+    await act(async () => vi.advanceTimersByTimeAsync(60000))
+    expect(s.props.onClose).not.toHaveBeenCalled()
+    s.unmount()
+  } finally {
+    vi.useRealTimers()
+  }
 })

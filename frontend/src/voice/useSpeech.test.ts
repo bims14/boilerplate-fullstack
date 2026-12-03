@@ -7,7 +7,7 @@ class FakeAudio {
   volume = 1
   playbackRate = 1
   preservesPitch = false
-  onplaying = null
+  onplaying: (() => void) | null = null
   onended: (() => void) | null = null
   onerror: (() => void) | null = null
   play = vi.fn(async () => {})
@@ -243,4 +243,57 @@ it('recognizes its own spoken reply when STT spells out numbers and currency', a
   await act(async () => result.current.speak('Цена от 300 рублей. Подача до 2 километров.', speechDefaults))
   expect(result.current.isAssistantTranscript('Цена от трёхсот рублей подача до двух километров')).toBe(true)
   expect(result.current.isAssistantTranscript('Дима повысь на пятьдесят рублей')).toBe(false)
+})
+
+it('audits legacy TTS at playback, not when audio is requested or buffered', async () => {
+  vi.stubGlobal('Audio', FakeAudio)
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL = () => 'blob:audit'
+      static revokeObjectURL = () => {}
+    },
+  )
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({ ok: true, blob: async () => new Blob(['audio']) })),
+  )
+  const diagnostic = vi.fn()
+  const { result, unmount } = renderHook(() => useSpeech(diagnostic))
+  await act(async () =>
+    result.current.speak('Выгодный заказ. 300 рублей.', speechDefaults, undefined, {
+      offer: { orderId: 'audit', generation: 0, revision: 0, profitable: true },
+      isCurrent: () => true,
+    }),
+  )
+  expect(diagnostic.mock.calls.filter((c) => c[1].event === 'recommend')).toHaveLength(0)
+  act(() => {
+    players[0].onplaying?.()
+    players[0].onplaying?.()
+  })
+  expect(diagnostic.mock.calls.filter((c) => c[1].event === 'recommend')).toHaveLength(1)
+  expect(diagnostic.mock.calls.find((c) => c[1].event === 'recommend')![1]).toMatchObject({
+    event: 'recommend',
+    order_id: 'audit',
+    order_available: true,
+    word_count: 4,
+  })
+  act(() => players[0].onended?.())
+  expect(diagnostic.mock.calls.at(-1)![1].event).toBe('speech_finished')
+  unmount()
+})
+
+it('rejects unsolicited unprofitable offers before any synthesis or API request', async () => {
+  vi.stubGlobal('fetch', vi.fn())
+  const done = vi.fn()
+  const { result, unmount } = renderHook(() => useSpeech())
+  await act(async () =>
+    result.current.speak('Заказ рядом.', speechDefaults, done, {
+      offer: { orderId: 'nearby', generation: 0, revision: 0, profitable: false },
+    }),
+  )
+  expect(fetch).not.toHaveBeenCalled()
+  expect(done).toHaveBeenCalledOnce()
+  expect(players).toHaveLength(0)
+  unmount()
 })

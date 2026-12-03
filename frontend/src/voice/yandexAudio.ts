@@ -33,6 +33,9 @@ export class YandexAudioPlayer {
       Math.max(0, this.tail - this.context.currentTime)
     )
   }
+  get pendingOutputStarts() {
+    return this.startTimers.size > 0
+  }
 
   append(samples: Float32Array, onAudibleStart?: (performanceTime: number) => void) {
     if (!samples.length) return
