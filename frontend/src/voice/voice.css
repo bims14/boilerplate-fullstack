@@ -40,7 +40,9 @@
 .voice-simulation-page .phone-device {
   height: 100%;
   max-height: 734px;
-  width: auto;
+  width: 350px;
+  min-width: 0;
+  contain: inline-size;
   aspect-ratio: 350 / 734;
   flex-shrink: 0;
 }

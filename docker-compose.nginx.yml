@@ -19,6 +19,8 @@ services:
       YANDEX_CLOUD_FOLDER_ID: ${YANDEX_CLOUD_FOLDER_ID:-}
       YANDEX_REALTIME_MODEL: ${YANDEX_REALTIME_MODEL:-speech-realtime-max-tts-live/latest}
       YANDEX_PROMPT_ID: ${YANDEX_PROMPT_ID:-}
+      YANDEX_VOICE: ${YANDEX_VOICE:-denis}
+      YANDEX_VOICE_ROLE: ${YANDEX_VOICE_ROLE:-casual}
     volumes:
       - type: bind
         source: ${SIMULATION_DATA_HOST_DIR:?set SIMULATION_DATA_HOST_DIR in .env.nginx}

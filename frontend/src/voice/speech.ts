@@ -1,3 +1,4 @@
+import { estimate } from './model'
 import type { PhoneCommandIntent, PhoneOrder, PhoneSettings, PhoneState } from './model'
 export const speechModels = [
   { id: '', label: 'Модель сервера (по умолчанию)' },
@@ -114,12 +115,20 @@ export function describeSmartOrder(o: PhoneOrder, s: SpeechSettings, nearby: boo
   if (!s.shortAnnouncement) return describeOrder(o, { ...s, comment: s.bargeIn ? false : s.comment })
   const pieces: string[] = []
   if (s.price) pieces.push(`${o.price} рублей.`)
-  if (s.pickup) pieces.push(`Подача ${o.pickupKm} километра, ${o.pickupMin} минуты.`)
-  if (s.duration) pieces.push(`Поездка ${o.tripMin} минут.`)
+  if (s.pickup) pieces.push(`Подача ${Math.round(o.pickupKm * 10) / 10} километра.`)
+  if (s.duration && (!s.price || !s.pickup)) pieces.push(`Поездка ${Math.round(o.tripMin * 10) / 10} минут.`)
   return pieces.length ? `${nearby ? 'Заказ рядом.' : 'Выгодный заказ.'} ${pieces.join(' ')}` : ''
 }
 export function canAnnounce(s: SpeechSettings, state: PhoneState) {
   return s.enabled && !(s.quietTrip && state.phase === 'trip')
+}
+// Nearby notifications can be shown silently. Only current profitable offers
+// may start unsolicited speech; requested details use a separate playback path.
+export function canAnnounceOffer(settings: SpeechSettings, state: PhoneState, order?: PhoneOrder) {
+  if (!order || !canAnnounce(settings, state) || order.status !== 'feed' || order.expires <= state.time)
+    return false
+  const score = estimate(order, state.settings)
+  return score.tier !== 'ordinary' && (settings.frequency !== 'rare' || score.tier === 'great')
 }
 const numbers: Record<string, number> = {
   ноль: 0,
@@ -292,6 +301,9 @@ export function parseFastCommand(text: string): PhoneCommandIntent {
     result = { kind: '', price: 0, pickup_m: 0 }
   const exact: Record<string, string> = {
     бери: 'accept',
+    брать: 'accept',
+    взять: 'accept',
+    'взять заказ': 'accept',
     возьми: 'accept',
     'возьми заказ': 'accept',
     'бери заказ': 'accept',
@@ -313,13 +325,18 @@ export function parseFastCommand(text: string): PhoneCommandIntent {
     'какую цену предложить': 'suggest',
     'сколько стоит заказ': 'suggest',
     'сбрось фильтры': 'reset',
+    'сбрось фильтр': 'reset',
+    'сбросить фильтры': 'reset',
+    'очисти фильтр': 'reset',
+    'очисти фильтры': 'reset',
+    'очистить фильтры': 'reset',
     'сбрось условия': 'reset',
     'сбросить условия': 'reset',
     'сбрось правила': 'reset',
     'сбросить правила': 'reset',
   }
   if (exact[t]) return { ...result, kind: exact[t] }
-  if (t.includes('сколько') && t.includes('заработ')) return { ...result, kind: 'earnings' }
+  if (t.includes('сколько') && /заработ|зарабат/.test(t)) return { ...result, kind: 'earnings' }
   const shorthand = t.match(/^на ([0-9]+(?:[.,][0-9]+)?)(?: (процент[а-я]*|руб[а-я]*))?$/)
   if (shorthand)
     return {

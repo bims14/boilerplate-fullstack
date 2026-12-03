@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ChevronLeft, Download, Settings2 } from 'lucide-react'
 import type { PhoneState } from './model'
+import { voiceDeliveryStats } from './voiceDelivery'
 export function VoiceLogs({
   state,
   p95,
@@ -16,6 +17,7 @@ export function VoiceLogs({
 }) {
   const [kind, setKind] = useState('all'),
     [search, setSearch] = useState('')
+  const delivery = voiceDeliveryStats(state.logs)
   const labels = {
     incoming: 'Новый заказ',
     command: 'Команда',
@@ -53,6 +55,14 @@ export function VoiceLogs({
         </nav>
       </div>
       <div className="voice-diagnostic-summary">
+        <article className="panel">
+          <span>Средняя длина текстов реплик</span>
+          <strong>{delivery.averageWords === undefined ? '—' : delivery.averageWords.toFixed(1)} слов</strong>
+          <small>
+            {delivery.utterances} озвучек · {delivery.estimatedTexts} оценок по сценарию ·{' '}
+            {delivery.interrupted} прервано
+          </small>
+        </article>
         <article className="panel">
           <span>Команда → действие · p95</span>
           <strong>{p95 === null ? '—' : `${p95} мс`}</strong>

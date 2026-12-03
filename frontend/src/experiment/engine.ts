@@ -212,7 +212,12 @@ export function pickupKm(s: Scenario, from: string, to: string): number {
   const km = s.distances[`${from}:${to}`] ?? s.distances[`${to}:${from}`]
   return km === undefined ? Infinity : Math.max(0.3, km)
 }
-export function available(o: MarketOrder, time: number, w: World, lifetime = defaults.orderLifetime): boolean {
+export function available(
+  o: MarketOrder,
+  time: number,
+  w: World,
+  lifetime = defaults.orderLifetime,
+): boolean {
   return (
     o.at <= time &&
     time - o.at < lifetime &&
@@ -239,19 +244,37 @@ function revenuePolicy(c: Config) {
   return { pickupSpeedKmh: c.speedKmh, minimumSeconds: 60 }
 }
 
+export function expectedOrderIncome(
+  net: number,
+  pickupSeconds: number,
+  tripSeconds: number,
+  nextWait: number,
+  c: Pick<Config, 'winProbability' | 'fixedPerHour' | 'decisionInterval'>,
+) {
+  const seconds =
+    5 +
+    c.winProbability * (pickupSeconds + tripSeconds + nextWait) +
+    (1 - c.winProbability) * c.decisionInterval
+  return ((c.winProbability * net - (c.fixedPerHour * seconds) / 3600) / Math.max(60, seconds)) * 3600
+}
+
 export function choices(s: Scenario, w: World, c: Config, time: number): Choice[] {
   const policy = revenuePolicy(c)
   return s.orders
-    .filter((o) => available(o, time, w, c.orderLifetime) && s.zones.includes(o.from) && s.zones.includes(o.to))
+    .filter(
+      (o) => available(o, time, w, c.orderLifetime) && s.zones.includes(o.from) && s.zones.includes(o.to),
+    )
     .map((o) => {
       const pickup = pickupKm(s, w.zone, o.from)
-      const { pickupSeconds, perHour: grossPerHour } = offerRevenue(o.price, pickup * 1000, o.duration, policy)
+      const { pickupSeconds, perHour: grossPerHour } = offerRevenue(
+        o.price,
+        pickup * 1000,
+        o.duration,
+        policy,
+      )
       const nextWait = expectedWait(s, o.to, time)
       const net = o.price * (1 - c.commission) - (pickup + o.distance) * c.costPerKm
-      const seconds =
-        5 + c.winProbability * (pickupSeconds + o.duration + nextWait) + (1 - c.winProbability) * c.decisionInterval
-      const rate =
-        ((c.winProbability * net - (c.fixedPerHour * seconds) / 3600) / Math.max(60, seconds)) * 3600
+      const rate = expectedOrderIncome(net, pickupSeconds, o.duration, nextWait, c)
       const reason = `${detailFormatter.format(o.price)} ₽ · подача ${detailFormatter.format(pickupSeconds / 60)} мин (${detailFormatter.format(pickup)} км) · поездка ${detailFormatter.format(o.duration / 60)} мин`
       return {
         orderId: o.id,
@@ -295,7 +318,12 @@ function simulateSecond(s: Scenario, w: World, c: Config, time: number) {
     }
     if (w.phase === 'offered') {
       const responded = draw(c.seed, o.id, 'respond') < c.acceptProbability
-      const marketOpen = available(o, time, { ...w, seen: w.seen.filter((id) => id !== o.id) }, c.orderLifetime)
+      const marketOpen = available(
+        o,
+        time,
+        { ...w, seen: w.seen.filter((id) => id !== o.id) },
+        c.orderLifetime,
+      )
       if (!responded) {
         m.declined++
         note(w, time, 'decline', o.id, 'Водитель отклонил предложение')
@@ -463,7 +491,8 @@ export function advanceExperiment(
     simulateSecond(s, e.baseline, e.config, e.time)
     simulateSecond(s, e.smart, e.config, e.time)
     if (!e.firstDifference) {
-      const baseline = e.baseline.events[0], smart = e.smart.events[0]
+      const baseline = e.baseline.events[0],
+        smart = e.smart.events[0]
       const baseOffer = baseline?.type === 'offer' && baseline.at === e.time ? baseline : undefined
       const smartOffer = smart?.type === 'offer' && smart.at === e.time ? smart : undefined
       if (baseOffer?.orderId !== smartOffer?.orderId)
@@ -512,11 +541,7 @@ export function labReducer(e: Experiment, a: LabAction, s: Scenario): Experiment
   if (a.type === 'seek') {
     const target = Math.max(0, Math.min(s.duration, Math.round(a.time)))
     const start = target >= e.time ? e : createExperiment(s, e.config)
-    const next = advanceExperiment(
-      { ...start, running: true },
-      s,
-      target - start.time,
-    )
+    const next = advanceExperiment({ ...start, running: true }, s, target - start.time)
     return { ...next, running: false, speed: e.speed, generation: e.generation }
   }
   return e

@@ -22,6 +22,7 @@ func TestYandexClientEventPolicy(t *testing.T) {
 		`{"type":"input_audio_buffer.append","audio":"AAAAA"}`,
 		`{"type":"input_audio_buffer.append","audio":"AA=="}`,
 		`{"type":"app.tool_result","call_id":"a","output":"not json"}`,
+		`{"type":"app.announcement","text":"Заказ принят"}`,
 		`{"type":"unknown"}`, `null`,
 	} {
 		if _, ok := yandexClientEvent([]byte(data)); ok {
@@ -32,13 +33,30 @@ func TestYandexClientEventPolicy(t *testing.T) {
 		`{"type":"input_audio_buffer.append","audio":"AAA="}`,
 		`{"type":"response.cancel","session":{"api_key":"ignored"}}`,
 		`{"type":"app.context","text":"{\"orders\":[]}"}`,
-		`{"type":"app.announcement","text":"Заказ принят"}`,
+
 		`{"type":"app.tool_result","call_id":"call1","output":"{\"ok\":false}"}`,
 	} {
 		clean, ok := yandexClientEvent([]byte(data))
 		if !ok || !json.Valid(clean) || strings.Contains(string(clean), "api_key") {
 			t.Fatalf("bad transformed event %s", clean)
 		}
+	}
+}
+
+func TestYandexContextDoesNotReplaceSavedPrompt(t *testing.T) {
+	clean, ok := yandexClientEvent([]byte(`{"type":"app.context","text":"{\"orders\":[]}"}`))
+	if !ok {
+		t.Fatal("context rejected")
+	}
+	var event map[string]any
+	_ = json.Unmarshal(clean, &event)
+	if event["type"] != "conversation.item.create" {
+		t.Fatal("context overwrites saved prompt")
+	}
+	s := &YandexRealtime{prompt: "saved", voice: "denis", role: "casual"}
+	config := s.session()["session"].(map[string]any)
+	if _, ok := config["instructions"]; ok {
+		t.Fatal("saved prompt overridden at handshake")
 	}
 }
 

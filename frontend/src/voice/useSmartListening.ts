@@ -13,7 +13,9 @@ export function useSmartListening({
   duckSpeech = true,
   echoCancellation = true,
   duck,
+  waitForDecision = false,
 }: {
+  waitForDecision?: boolean
   bargeIn?: boolean
   duckSpeech?: boolean
   echoCancellation?: boolean
@@ -95,11 +97,13 @@ export function useSmartListening({
         else retry = setTimeout(listen, 250)
       })
     }, 0)
-    const deadline = setTimeout(() => {
-      if (!live) return
-      stop()
-      handlers.onTimeout()
-    }, SMART_LISTEN_MS)
+    const deadline = waitForDecision
+      ? undefined
+      : setTimeout(() => {
+          if (!live) return
+          stop()
+          handlers.onTimeout()
+        }, SMART_LISTEN_MS)
     const hide = () => {
       if (live && document.hidden) {
         stop()
@@ -113,6 +117,6 @@ export function useSmartListening({
       clearTimeout(deadline)
       document.removeEventListener('visibilitychange', hide)
     }
-  }, [session, bargeIn, duckSpeech, echoCancellation])
+  }, [session, bargeIn, duckSpeech, echoCancellation, waitForDecision])
   return session ? phase : 'idle'
 }

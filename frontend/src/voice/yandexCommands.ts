@@ -3,7 +3,7 @@ import { parseFastCommand } from './speech'
 import type { VoiceDecision } from './DuplexVoice'
 
 export type YandexScreenMode =
-  'feed' | 'order_card' | 'smart_notification' | 'bidding' | 'pickup' | 'trip' | 'inactive'
+  'feed' | 'order_card' | 'smart_notification' | 'recommendation' | 'bidding' | 'pickup' | 'trip' | 'inactive'
 export function yandexVoiceContext(state: PhoneState) {
   const pending = state.orders.find((o) => o.status === 'bid')
   const selected = rankedOrders(state).find((o) => o.id === state.modalId)
@@ -14,22 +14,27 @@ export function yandexVoiceContext(state: PhoneState) {
     : pending
       ? 'bidding'
       : selected && state.modalUntil !== undefined && state.time < state.modalUntil
-        ? 'smart_notification'
+        ? state.modalReason === 'profitable'
+          ? 'recommendation'
+          : 'smart_notification'
         : selected && state.modalUntil === undefined
           ? 'order_card'
           : state.tab === 'feed' || state.tab === 'priority'
             ? 'feed'
             : 'inactive'
-  const defaultOrder =
-    screen_mode === 'smart_notification' || screen_mode === 'order_card' ? selected : undefined
-  const order_actions_enabled = ['feed', 'order_card', 'smart_notification'].includes(screen_mode)
+  const defaultOrder = ['smart_notification', 'recommendation', 'order_card'].includes(screen_mode)
+    ? selected
+    : undefined
+  const order_actions_enabled = ['feed', 'order_card', 'smart_notification', 'recommendation'].includes(
+    screen_mode,
+  )
   return {
     screen_mode,
     generation: state.generation,
     active_order_id: defaultOrder?.id ?? null,
     active_order_revision: defaultOrder ? (defaultOrder.bidAttempt ?? 0) : null,
     order_reference_required: screen_mode === 'feed',
-    wake_word_required: screen_mode !== 'smart_notification',
+    wake_word_required: !['smart_notification', 'recommendation'].includes(screen_mode),
     order_actions_enabled,
     allowed_commands: order_actions_enabled
       ? [
@@ -79,7 +84,7 @@ export function captureYandexBinding(state: PhoneState): YandexBinding {
     generation: state.generation,
     orderId: context.active_order_id ?? undefined,
     mode: context.screen_mode,
-    activeOffer: context.screen_mode === 'smart_notification',
+    activeOffer: ['smart_notification', 'recommendation'].includes(context.screen_mode),
     orders: rankedOrders(state).map((o) => ({ id: o.id, revision: o.bidAttempt ?? 0, price: o.price })),
   }
 }
@@ -100,7 +105,7 @@ export async function executeYandexCommand(
   const sameContext = () =>
     currentContext().screen_mode === binding.mode &&
     currentContext().active_order_id === (binding.orderId ?? null)
-  if (signal.aborted || getState().generation !== binding.generation || !sameContext())
+  if (signal.aborted || getState().generation !== binding.generation)
     return reject('Сессия уже завершена.', true)
   const addressed = /^дима(?:[\s,.:!?]+|$)/i.test(text.trim())
   if (!binding.activeOffer && !addressed) return reject('Нет обращения к помощнику', true)
@@ -119,9 +124,31 @@ export async function executeYandexCommand(
   }
   const intent = parseFastCommand(text)
   if (!intent.kind) return reject('Не понял команду. Повторите, указав заказ и действие.')
+  if (!sameContext()) {
+    const order = getState().orders.find((o) => o.id === binding.orderId)
+    const unavailable =
+      binding.orderId && (!order || order.status !== 'feed' || order.expires <= getState().time)
+    return {
+      ...reject(
+        unavailable
+          ? 'Этот заказ уже недоступен. Выберите другой.'
+          : 'Контекст заказа изменился. Повторите команду.',
+      ),
+      clarification: true,
+    }
+  }
   const requiresOrder = ['accept', 'skip', 'bid', 'select', 'announce', 'suggest'].includes(intent.kind)
-  if (requiresOrder && binding.mode === 'feed' && intent.orderIndex === undefined)
+  if (requiresOrder && binding.mode === 'feed' && intent.orderIndex === undefined) {
+    const revoked = getState().logs.find((l) => l.details?.event === 'offer_revoked')
+    if (
+      revoked &&
+      getState().time >= revoked.at &&
+      getState().time - revoked.at <= 3 &&
+      revoked.details?.reason === 'order_unavailable'
+    )
+      return { ...reject('Этот заказ уже недоступен. Укажите другой заказ.'), clarification: true }
     return { ...reject('Укажите номер заказа и повторите команду.'), clarification: true }
+  }
   const target =
     intent.orderIndex === undefined
       ? binding.orders.find((o) => o.id === binding.orderId)

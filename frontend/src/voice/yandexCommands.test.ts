@@ -202,3 +202,74 @@ it.each(['pickup', 'trip'] as const)('blocks order actions during %s', async (ph
   expect((await command('Дима, прими второй заказ')).ok).toBe(false)
   expect(calls).toHaveLength(0)
 })
+
+it.each(['взять', 'брать', 'беру', 'пропустить'])(
+  'binds a recommendation decision without an ordinal: %s',
+  async (text) => {
+    state = phoneReducer(state, { type: 'inject', kind: 'great' })
+    const id = state.modalId!
+    expect(yandexVoiceContext(state).screen_mode).toBe('recommendation')
+    const captured = captureYandexBinding(state)
+    expect((await command(text, captured)).ok).toBe(true)
+    expect(calls[0].body.order_id).toBe(id)
+    expect(state.orders.find((o) => o.id === id)?.status).toBe(text === 'пропустить' ? 'skipped' : 'accepted')
+    expect((await command(text, captured)).ok).toBe(false)
+  },
+)
+
+it('recognizes the earnings wording used in the acceptance scenario', async () => {
+  expect((await command('Дима, сколько я зарабатываю?')).ok).toBe(true)
+  expect(state.logs.find((l) => l.kind === 'assistant')?.text).toContain('Заработано')
+  expect(state.activeId).toBeUndefined()
+  expect(calls).toHaveLength(0)
+})
+
+it.each(['Дима очисти фильтр', 'Дима очисти фильтры', 'Дима сбрось фильтр'])(
+  'accepts the clear reset alias %s without order mutations',
+  async (text) => {
+    state.settings.minPrice = 999
+    expect((await command(text)).ok).toBe(true)
+    expect(state.settings.minPrice).not.toBe(999)
+    expect(calls).toHaveLength(0)
+  },
+)
+
+it('explains an expired bound order instead of reporting an ended session', async () => {
+  const order = visibleOrders(state)[0]
+  state.modalId = order.id
+  const binding = captureYandexBinding(state)
+  order.status = 'expired'
+  expect(await command('Дима бери', binding)).toMatchObject({
+    ok: false,
+    clarification: true,
+    message: expect.stringContaining('недоступен'),
+  })
+  expect(calls).toHaveLength(0)
+})
+
+it('refuses a short decision just after revocation without retargeting another order', async () => {
+  state.time = 26
+  apply({
+    type: 'diagnostic',
+    text: 'Предложение отозвано.',
+    details: { event: 'offer_revoked', order_id: 'gone', reason: 'order_unavailable' },
+  })
+  expect(await command('Дима бери')).toMatchObject({
+    ok: false,
+    clarification: true,
+    message: expect.stringContaining('недоступен'),
+  })
+  expect(calls).toHaveLength(0)
+  state.time = 30
+  expect(await command('Дима бери')).toMatchObject({ ok: false, message: expect.stringContaining('номер') })
+})
+
+it.each(['Дима сбылась фильтры', 'Дима сбылось фильтры'])(
+  'does not guess a filter action from corrupted transcription %s',
+  async (text) => {
+    const settings = { ...state.settings }
+    expect((await command(text)).ok).toBe(false)
+    expect(state.settings).toEqual(settings)
+    expect(calls).toHaveLength(0)
+  },
+)

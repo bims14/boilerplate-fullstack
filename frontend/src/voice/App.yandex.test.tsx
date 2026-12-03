@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { VoiceTestPage } from './App'
 import { speechDefaults } from './speech'
 
 const yandex = vi.hoisted(() => ({
   status: 'idle' as 'idle' | 'connecting' | 'listening',
+  processing: false,
+  inputSpeaking: false,
   enabled: false,
   connect: vi.fn(async () => {}),
   disconnect: vi.fn(),
@@ -31,7 +33,8 @@ vi.mock('./useYandexVoice', () => ({
       status: yandex.status,
       connect: yandex.connect,
       disconnect: yandex.disconnect,
-      processing: false,
+      processing: yandex.processing,
+      inputSpeaking: yandex.inputSpeaking,
       speakOffer: yandex.speakOffer,
       speech: yandex.speech,
     }
@@ -55,6 +58,8 @@ vi.mock('./useSpeech', () => ({ useSpeech: () => yandex.speech }))
 afterEach(() => {
   localStorage.clear()
   yandex.status = 'idle'
+  yandex.processing = false
+  yandex.inputSpeaking = false
   vi.clearAllMocks()
 })
 
@@ -71,7 +76,7 @@ it('connects and disconnects Yandex from the phone and reflects provider readine
   )
   const { rerender } = render(<VoiceTestPage />)
   const phone = within(screen.getByRole('region', { name: 'Эмулятор телефона' }))
-  expect(phone.getByRole('button', { name: 'Говорить' })).not.toHaveClass('engaged')
+  expect(phone.getByRole('button', { name: 'Подключить Яндекс' })).not.toHaveClass('engaged')
   fireEvent.click(phone.getByRole('button', { name: 'Дима: голосовое управление лентой' }))
   expect(yandex.enabled).toBe(true)
   expect(yandex.connect).toHaveBeenCalledOnce()
@@ -84,14 +89,12 @@ it('connects and disconnects Yandex from the phone and reflects provider readine
   yandex.status = 'listening'
   rerender(<VoiceTestPage />)
   expect(phone.getByRole('button', { name: 'Говорить' })).toHaveClass('engaged')
-  expect(phone.getByRole('button', { name: 'Говорить' })).toHaveTextContent(
-    'Voice AssistantНажмите, чтобы говорить',
-  )
-  fireEvent.click(phone.getByRole('button', { name: 'Дима: голосовое управление лентой' }))
+  expect(phone.getByRole('button', { name: 'Говорить' })).toHaveTextContent('Слушаю')
+  fireEvent.click(phone.getByRole('button', { name: 'Отмена' }))
   expect(yandex.disconnect).toHaveBeenCalledTimes(2)
   yandex.status = 'idle'
   rerender(<VoiceTestPage />)
-  expect(phone.getByRole('button', { name: 'Говорить' })).not.toHaveClass('engaged')
+  expect(phone.getByRole('button', { name: 'Подключить Яндекс' })).not.toHaveClass('engaged')
   expect(phone.getByRole('button', { name: 'Дима: голосовое управление лентой' })).toHaveAttribute(
     'aria-pressed',
     'false',
@@ -108,22 +111,79 @@ it.each(['Заказ рядом', 'Очень выгодный заказ'])(
     yandex.status = 'listening'
     const { rerender } = render(<VoiceTestPage />)
     fireEvent.click(screen.getByRole('button', { name: button }))
-    expect(screen.getByRole('heading', { name: 'Заказ #1-1003' })).toBeInTheDocument()
-    expect(yandex.speakOffer).toHaveBeenCalledOnce()
-    expect(yandex.speakOffer).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({ orderId: '1-1003', generation: 0, revision: 0 }),
-    )
+    if (button === 'Заказ рядом') expect(screen.getByRole('dialog')).toBeInTheDocument()
+    else {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.getByText('Дима рекомендует этот заказ')).toBeInTheDocument()
+    }
+    expect(yandex.speakOffer).toHaveBeenCalledTimes(button === 'Заказ рядом' ? 0 : 1)
+    if (button !== 'Заказ рядом')
+      expect(yandex.speakOffer).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ orderId: '1-1003', generation: 0, revision: 0 }),
+      )
     expect(yandex.speech.speak).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Добавить заказ' }))
     rerender(<VoiceTestPage />)
-    expect(yandex.speakOffer).toHaveBeenCalledOnce()
+    expect(yandex.speakOffer).toHaveBeenCalledTimes(button === 'Заказ рядом' ? 0 : 1)
     expect(yandex.speech.speak).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Пропустить заказ' }))
+    fireEvent.click(
+      screen.getByRole('button', { name: button === 'Заказ рядом' ? 'Пропустить заказ' : 'Пропусти' }),
+    )
     expect(yandex.speech.speak).toHaveBeenCalledOnce()
-    expect(yandex.speech.speak).toHaveBeenCalledWith('Заказ пропущен.', expect.any(Object))
+    expect(yandex.speech.speak).toHaveBeenCalledWith(
+      expect.stringMatching(/Заказ .*пропущен\./),
+      expect.any(Object),
+    )
     fireEvent.click(screen.getByRole('button', { name: button }))
-    expect(yandex.speakOffer).toHaveBeenCalledTimes(2)
+    expect(yandex.speakOffer).toHaveBeenCalledTimes(button === 'Заказ рядом' ? 0 : 2)
     expect(yandex.speech.speak).toHaveBeenCalledOnce()
   },
 )
+
+it('maps live Yandex speech and STT to the listening and evaluating designs', () => {
+  localStorage.setItem(
+    'drivee.speech.v1',
+    JSON.stringify({ ...speechDefaults, engine: 'yandex', enabled: true }),
+  )
+  yandex.status = 'listening'
+  const { rerender } = render(<VoiceTestPage />)
+  const phone = within(screen.getByRole('region', { name: 'Эмулятор телефона' }))
+  expect(phone.getByText('Слушаю')).toBeInTheDocument()
+  yandex.processing = true
+  yandex.inputSpeaking = true
+  rerender(<VoiceTestPage />)
+  expect(phone.getByText('Слушаю')).toBeInTheDocument()
+  expect(phone.queryByText('Проверяю заказы')).not.toBeInTheDocument()
+  yandex.inputSpeaking = false
+  rerender(<VoiceTestPage />)
+  expect(phone.getByText('Проверяю заказы')).toBeInTheDocument()
+  expect(phone.queryByText('Слушаю')).not.toBeInTheDocument()
+})
+
+it('keeps nearby notifications silent through feed updates and expiry when the economics are unprofitable', () => {
+  vi.useFakeTimers()
+  localStorage.setItem(
+    'drivee.speech.v1',
+    JSON.stringify({ ...speechDefaults, engine: 'yandex', enabled: true }),
+  )
+  localStorage.setItem('drivee.pricing.v1', JSON.stringify({ costPerKm: 1000, commission: 0.1 }))
+  yandex.status = 'listening'
+  const { rerender, unmount } = render(<VoiceTestPage />)
+  fireEvent.click(screen.getByRole('button', { name: 'Заказ рядом' }))
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  for (let i = 0; i < 3; i++) {
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить заказ' }))
+    rerender(<VoiceTestPage />)
+  }
+  expect(yandex.speakOffer).not.toHaveBeenCalled()
+  expect(yandex.speech.speak).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Запустить поток' }))
+  // Expiry must not turn the old offer log into an unsolicited command reply.
+  for (let i = 0; i < 12; i++) act(() => vi.advanceTimersByTime(1000))
+  expect(yandex.speakOffer).not.toHaveBeenCalled()
+  expect(yandex.speech.speak).not.toHaveBeenCalled()
+  expect(yandex.disconnect).not.toHaveBeenCalled()
+  unmount()
+  vi.useRealTimers()
+})

@@ -22,6 +22,7 @@ import {
   pricingPreferencesKey,
   rankedOrders,
   type PhoneAction,
+  type PhoneOrder,
 } from './model'
 import { downloadVoiceLogs } from './exportLogs'
 import { VoiceLogs } from './Logs'
@@ -35,9 +36,17 @@ import { DuplexVoice, type DuplexPhase, type VoiceDecision } from './DuplexVoice
 import { useSpeech } from './useSpeech'
 import { useYandexVoice } from './useYandexVoice'
 import { captureYandexBinding, executeYandexCommand, yandexVoiceContext } from './yandexCommands'
-import { canAnnounce, describeSmartOrder, loadSpeechSettings, parseFastCommand } from './speech'
+import {
+  canAnnounce,
+  canAnnounceOffer,
+  describeSmartOrder,
+  loadSpeechSettings,
+  parseFastCommand,
+} from './speech'
 import { VoiceSettings } from './Settings'
 import { marketReplay } from './marketReplay.generated'
+import { ScenarioUpload } from './ScenarioUpload'
+import { conciseSpeech, type SpeechPlaybackOptions } from './voiceDelivery'
 import type { CommandIntent } from '../sandbox/engine'
 import './voice.css'
 import './phone.css'
@@ -72,7 +81,7 @@ export function VoiceTestPage({
     dispatch({ type: 'diagnostic', text: 'Endpoint Detection в ленте.', details }),
   )
   const recognition = !yandexMode && speechSettings.wakeWordEnabled ? feedRecognition : browserRecognition
-  const routerSpeech = useSpeech()
+  const routerSpeech = useSpeech((text, details) => dispatch({ type: 'diagnostic', text, details }))
   const yandex = useYandexVoice({
     enabled:
       yandexMode && speechSettings.enabled && speechSettings.voiceControl && !settingsPage && !logsPage,
@@ -81,7 +90,14 @@ export function VoiceTestPage({
     onCommand: (text, binding, signal) =>
       executeYandexCommand(text, binding, signal, () => currentState.current, reduce),
     onDiagnostic: (text, details) => dispatch({ type: 'diagnostic', text, details }),
-    isOfferCurrent: (offer) => isCurrentVoiceOrder(offer.orderId, offer.generation, offer.revision),
+    isOfferCurrent: (offer) =>
+      isCurrentVoiceOrder(offer.orderId, offer.generation, offer.revision) &&
+      (offer.price === undefined ||
+        currentState.current.orders.some((o) => o.id === offer.orderId && o.price === offer.price)) &&
+      (!offer.profitable ||
+        currentState.current.orders.some(
+          (o) => o.id === offer.orderId && estimate(o, currentState.current.settings).tier !== 'ordinary',
+        )),
   })
   const speech = yandexMode ? yandex.speech : routerSpeech,
     request = useRef<AbortController | null>(null),
@@ -188,6 +204,7 @@ export function VoiceTestPage({
     !state.activeId &&
     !pendingBid
   const legacySmartPhase = useSmartListening({
+    waitForDecision: state.modalReason === 'profitable',
     session:
       smartWindow && !speechSettings.bargeIn
         ? `${state.generation}:${state.modalId}:${current?.bidAttempt ?? 0}`
@@ -199,11 +216,7 @@ export function VoiceTestPage({
     echoCancellation: speechSettings.echoCancellation,
     duck: speech.duck,
     announce: (onFinished) => {
-      if (
-        !current ||
-        !canAnnounce(speechSettings, state) ||
-        (speechSettings.frequency === 'rare' && estimate(current, state.settings).tier !== 'great')
-      ) {
+      if (!current || !canAnnounceOffer(speechSettings, state, current)) {
         onFinished()
         return
       }
@@ -216,9 +229,14 @@ export function VoiceTestPage({
       void speech.speak(
         current.bidResult === 'rejected' && speechSettings.results
           ? `Пассажир отклонил ${current.bid} рублей. Можно предложить другую цену.`
-          : describeSmartOrder(current, speechSettings, state.modalReason === 'nearby'),
+          : describeSmartOrder(
+              current,
+              { ...speechSettings, shortAnnouncement: true },
+              state.modalReason === 'nearby',
+            ),
         speechSettings,
         onFinished,
+        offerPlayback(current),
       )
     },
     onCommand: (command) => {
@@ -243,7 +261,7 @@ export function VoiceTestPage({
   useLayoutEffect(() => {
     currentState.current = state
   })
-  function isCurrentVoiceOrder(orderId: string, generation: number, revision: number) {
+  const isCurrentVoiceOrder = useCallback((orderId: string, generation: number, revision: number) => {
     const s = currentState.current
     const order = s.orders.find((o) => o.id === orderId)
     return (
@@ -261,7 +279,49 @@ export function VoiceTestPage({
         estimate(order, s.settings).fits,
       )
     )
-  }
+  }, [])
+  const offerPlayback = useCallback(
+    (order: PhoneOrder): SpeechPlaybackOptions => {
+      const score = estimate(order, state.settings)
+      const offer = {
+        orderId: order.id,
+        generation: state.generation,
+        revision: order.bidAttempt ?? 0,
+        profitable: score.tier !== 'ordinary',
+        price: order.price,
+        rate: score.rate,
+        profit: score.profit,
+      }
+      return {
+        offer,
+        isCurrent: () =>
+          isCurrentVoiceOrder(offer.orderId, offer.generation, offer.revision) &&
+          currentState.current.orders.some(
+            (o) =>
+              o.id === offer.orderId &&
+              o.price === offer.price &&
+              estimate(o, currentState.current.settings).tier !== 'ordinary',
+          ),
+      }
+    },
+    [state.settings, state.generation, isCurrentVoiceOrder],
+  )
+  const requestedPlayback = useCallback(
+    (orderId?: string): SpeechPlaybackOptions => {
+      const generation = state.generation
+      return {
+        detailed: true,
+        orderId,
+        generation,
+        isCurrent: orderId
+          ? () =>
+              currentState.current.generation === generation &&
+              visibleOrders(currentState.current).some((o) => o.id === orderId)
+          : undefined,
+      }
+    },
+    [state.generation],
+  )
   function applyVoiceDecision(decision: VoiceDecision, transcript: string) {
     if (!isCurrentVoiceOrder(decision.order_id, decision.generation, decision.revision)) return false
     const kind =
@@ -297,12 +357,23 @@ export function VoiceTestPage({
           type: 'tick',
           holdOffer:
             (smartWindow && smartPhase !== 'listening') ||
-            (yandexMode && (yandex.processing || speech.speaking)),
+            speech.speaking ||
+            speech.preparing > 0 ||
+            (yandexMode && yandex.processing),
         }),
       1000,
     )
     return () => clearInterval(timer)
-  }, [state.running, smartWindow, smartPhase, dispatch, yandexMode, yandex.processing, speech.speaking])
+  }, [
+    state.running,
+    smartWindow,
+    smartPhase,
+    dispatch,
+    yandexMode,
+    yandex.processing,
+    speech.speaking,
+    speech.preparing,
+  ])
   // Cancel both playing and still-loading speech whenever the displayed offer changes.
   const displayedOffer = `${state.generation}:${settingsPage ? 'settings' : logsPage ? 'logs' : (state.modalId ?? 'none')}`
   useLayoutEffect(() => () => speechFunctions.current.stop(), [displayedOffer])
@@ -385,12 +456,9 @@ export function VoiceTestPage({
       const future = phoneReducer(sample, { type: 'inject', kind: 'great' })
       void speechFunctions.current.prewarm(
         [
-          ...future.orders.map((o) => describeSmartOrder(o, speechSettings, false)),
-          describeSmartOrder(
-            phoneReducer(sample, { type: 'inject', kind: 'nearby' }).orders[2],
-            speechSettings,
-            true,
-          ),
+          ...future.orders
+            .filter((o) => estimate(o, future.settings).tier !== 'ordinary')
+            .map((o) => describeSmartOrder(o, { ...speechSettings, shortAnnouncement: true }, false)),
           'Заказ принят. Едем к отправителю.',
           'Заказ пропущен.',
         ],
@@ -421,7 +489,10 @@ export function VoiceTestPage({
       return
     }
     if (!speechSettings.voiceControl) recognitionFunctions.current.stop()
-    if (smartWindow) return
+    if (smartWindow) {
+      if (!canAnnounceOffer(speechSettings, state, current)) speechFunctions.current.stop()
+      return
+    }
     if (
       !canAnnounce(speechSettings, state) ||
       (recognition.status !== 'idle' && !speechSettings.wakeWordEnabled)
@@ -432,7 +503,10 @@ export function VoiceTestPage({
     if (wakeEnabled && (wakeStage === 'speaking' || wakeStage === 'processing')) return
     const latest = yandexMode ? state.logs.find((log) => log.kind !== 'diagnostic') : state.logs[0]
     const isOfferLog = Boolean(
-      latest && (latest.text.startsWith('Очень выгодный') || latest.text.startsWith('Заказ рядом')),
+      latest &&
+      (latest.details?.event === 'offer_presented' ||
+        latest.text.startsWith('Очень выгодный') ||
+        latest.text.startsWith('Заказ рядом')),
     )
     // Command confirmations come from the committed reducer log, never from a
     // model's unverified success claim. Prefer them to a changed offer modal.
@@ -444,7 +518,16 @@ export function VoiceTestPage({
         const key = `${state.generation}:${result.id}`
         if (!spoken.current.has(key)) {
           spoken.current.add(key)
-          if (speechSettings.results) void speechFunctions.current.speak(result.text, speechSettings)
+          if (speechSettings.results) {
+            if (['announce', 'suggest'].includes(String(result.details?.intent)))
+              void speechFunctions.current.speak(
+                result.text,
+                speechSettings,
+                undefined,
+                requestedPlayback(result.orderId),
+              )
+            else void speechFunctions.current.speak(conciseSpeech(result.text), speechSettings)
+          }
         }
         return
       }
@@ -453,23 +536,23 @@ export function VoiceTestPage({
     // must not interrupt it or create a backlog that plays after the dialog closes.
     if (state.modalId && latest?.details?.intent !== 'suggest') {
       if (state.modalUntil === undefined) return
+      if (!canAnnounceOffer(speechSettings, state, current)) {
+        speechFunctions.current.stop()
+        return
+      }
       const key = `offer:${state.generation}:${state.modalId}:${current?.bidAttempt ?? 0}`
       if (spoken.current.has(key)) return
       spoken.current.add(key)
       const order = visibleOrders(state).find((o) => o.id === state.modalId)
-      if (
-        order &&
-        (speechSettings.frequency === 'normal' || estimate(order, state.settings).tier === 'great')
-      ) {
-        const narration = describeSmartOrder(order, speechSettings, state.modalReason === 'nearby')
-        if (yandexMode)
-          speakYandexOffer(narration, {
-            orderId: order.id,
-            generation: state.generation,
-            revision: order.bidAttempt ?? 0,
-            profitable: estimate(order, state.settings).tier !== 'ordinary',
-          })
-        else void speechFunctions.current.speak(narration, speechSettings)
+      if (order && canAnnounceOffer(speechSettings, state, order)) {
+        const narration = describeSmartOrder(
+          order,
+          { ...speechSettings, shortAnnouncement: true },
+          state.modalReason === 'nearby',
+        )
+        const playback = offerPlayback(order)
+        if (yandexMode) speakYandexOffer(narration, playback.offer!)
+        else void speechFunctions.current.speak(narration, speechSettings, undefined, playback)
       }
       return
     }
@@ -487,9 +570,20 @@ export function VoiceTestPage({
             : latest.text
     }
     spoken.current.add(key)
-    if (message) void speechFunctions.current.speak(message, speechSettings)
+    if (message) {
+      if (['announce', 'suggest'].includes(String(latest.details?.intent)))
+        void speechFunctions.current.speak(
+          message,
+          speechSettings,
+          undefined,
+          requestedPlayback(latest.orderId),
+        )
+      else void speechFunctions.current.speak(conciseSpeech(message), speechSettings)
+    }
   }, [
     state,
+    offerPlayback,
+    requestedPlayback,
     speechSettings,
     recognition.status,
     smartWindow,
@@ -611,7 +705,8 @@ export function VoiceTestPage({
     setTimings([])
     dispatch(historical === undefined ? { type: 'reset' } : { type: 'source', historical })
   }
-  const historicalFrame = state.historyFrame === undefined ? undefined : marketReplay[state.historyFrame]
+  const replay = state.scenario?.frames ?? marketReplay
+  const historicalFrame = state.historyFrame === undefined ? undefined : replay[state.historyFrame]
   const previewOrder =
     state.orders.find((o) => estimate(o, state.settings).tier === 'great') ??
     state.orders[1] ??
@@ -644,7 +739,7 @@ export function VoiceTestPage({
         settings={speechSettings}
         onChange={setSpeechSettings}
         preview={preview}
-        onPreview={() => void speech.speak(preview, speechSettings)}
+        onPreview={() => void speech.speak(preview, speechSettings, undefined, { detailed: true })}
         error={speech.error}
         latency={speech.latency}
       />
@@ -665,6 +760,9 @@ export function VoiceTestPage({
             { ...speechSettings, shortAnnouncement: true },
             state.modalReason === 'nearby',
           )}
+          playback={offerPlayback(current)}
+          silent={!canAnnounceOffer(speechSettings, state, current)}
+          waitForDecision={state.modalReason === 'profitable'}
           isCurrent={() => isCurrentVoiceOrder(current.id, state.generation, current.bidAttempt ?? 0)}
           onDecision={applyVoiceDecision}
           onPhase={setDuplexPhase}
@@ -716,13 +814,19 @@ export function VoiceTestPage({
             <h2>Сценарий теста</h2>
             <span>DEMO</span>
           </div>
-          <button
-            className="secondary"
+          <ScenarioUpload
             disabled={Boolean(state.activeId || pendingBid)}
-            onClick={() => reset(!historicalFrame)}
-          >
-            {historicalFrame ? 'Вернуться к учебным заказам' : 'Открыть рыночную ленту'}
-          </button>
+            onLoad={(scenario) => {
+              reset()
+              dispatch({ type: 'load-scenario', scenario })
+            }}
+          />
+          {state.scenario && (
+            <p className="voice-hint">
+              {state.scenario.name} · {state.scenario.orders.length} заказов. Оценка по модели эксперимента:
+              подача, поездка, расходы, комиссия и ожидание следующего заказа (5 мин без данных спроса).
+            </p>
+          )}
           {historicalFrame && (
             <p className="voice-hint">
               Исторический снимок {historicalFrame.timestamp}, водитель в зоне {historicalFrame.driverZone}.
@@ -737,9 +841,7 @@ export function VoiceTestPage({
             {historicalFrame ? (
               <button
                 className="secondary"
-                disabled={
-                  Boolean(state.activeId || pendingBid) || state.historyFrame === marketReplay.length - 1
-                }
+                disabled={Boolean(state.activeId || pendingBid) || state.historyFrame === replay.length - 1}
                 onClick={() => dispatch({ type: 'next-market-frame' })}
               >
                 Следующий снимок ленты
@@ -792,10 +894,19 @@ export function VoiceTestPage({
                 : speechSettings.enabled && speechSettings.voiceControl && speechSettings.wakeWordEnabled,
               connectionStatus: yandexMode ? yandex.status : undefined,
               draft: wakeDraft,
-              listening: wakeEnabled
-                ? wakePhase === 'command' && ['waiting', 'speaking', 'followup'].includes(wakeStage)
-                : recognition.status === 'listening',
-              processing: busy || (wakePhase === 'command' && wakeStage === 'processing'),
+              listening: yandexMode
+                ? yandex.status === 'listening' &&
+                  (yandex.inputSpeaking ||
+                    (!yandex.processing &&
+                      !speech.preparing &&
+                      !speech.speaking &&
+                      !(state.modalId && state.modalReason === 'profitable')))
+                : wakeEnabled
+                  ? wakePhase === 'command' && ['waiting', 'speaking', 'followup'].includes(wakeStage)
+                  : recognition.status === 'listening',
+              processing: yandexMode
+                ? !yandex.inputSpeaking && (yandex.processing || speech.preparing > 0)
+                : busy || (wakePhase === 'command' && wakeStage === 'processing'),
               speaking: speech.speaking,
               onSpeak: () => {
                 if (wakeEnabled) beginVoiceCommand()

@@ -43,11 +43,12 @@ it('switches between all four assistant states with working controls', () => {
   expect(screen.getByText('Проверяю заказы')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
   expect(voice.onCancel).toHaveBeenCalledTimes(2)
-  rerender(<Phone state={state} dispatch={dispatch} voice={{ ...voice, speaking: true }} />)
+  const recommended = phoneReducer(state, { type: 'inject', kind: 'great' })
+  rerender(<Phone state={recommended} dispatch={dispatch} voice={{ ...voice, speaking: true }} />)
   expect(screen.getByText(/Рекомендация/)).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Открыть заказ' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Открыть рекомендованный заказ' }))
   expect(voice.onStopSpeaking).toHaveBeenCalledOnce()
-  expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: state.focusId })
+  expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: recommended.modalId })
 })
 it('shows the submitted bid on the waiting screen and can return to the feed', () => {
   const initial = initialPhone()
@@ -68,7 +69,7 @@ it('shows the actual Yandex connection without changing the assistant text', () 
   const { rerender } = render(
     <Phone state={state} dispatch={vi.fn()} voice={{ ...voice, connectionStatus: 'idle' }} />,
   )
-  const status = screen.getByRole('button', { name: 'Говорить' })
+  const status = screen.getByRole('button', { name: 'Подключить Яндекс' })
   expect(status).not.toHaveClass('engaged')
   expect(status).toHaveTextContent('Voice AssistantНажмите, чтобы говорить')
   rerender(<Phone state={state} dispatch={vi.fn()} voice={{ ...voice, connectionStatus: 'connecting' }} />)
@@ -117,7 +118,7 @@ it('closes a manual card and skips an automatically opened smart offer', () => {
   const { rerender } = render(<Phone state={manual} dispatch={dispatch} />)
   fireEvent.click(screen.getByRole('button', { name: 'Закрыть предложение' }))
   expect(dispatch).toHaveBeenLastCalledWith({ type: 'close' })
-  const smart = phoneReducer(initial, { type: 'inject', kind: 'great' })
+  const smart = phoneReducer(initial, { type: 'inject', kind: 'nearby' })
   rerender(<Phone state={smart} dispatch={dispatch} />)
   expect(screen.getByText('Смарт-уведомление')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Пропустить заказ' }))
@@ -174,4 +175,71 @@ it('opens the active trip screen with the route, contacts, completion and cancel
   expect(dispatch).toHaveBeenLastCalledWith({ type: 'complete' })
   fireEvent.click(trip.getByRole('button', { name: 'Отменить поездку' }))
   expect(dispatch).toHaveBeenLastCalledWith({ type: 'cancel-trip', id: order.id })
+})
+
+it('keeps the recommended order bound while waiting and closes only the recommendation', () => {
+  const s = phoneReducer(initialPhone(), { type: 'inject', kind: 'great' }),
+    dispatch = vi.fn(),
+    voice = voiceState()
+  s.focusId = s.orders[0].id
+  s.logs.unshift({ id: 900, at: 0, kind: 'assistant', text: 'Фильтры обновлены.', orderId: s.orders[0].id })
+  const { rerender } = render(<Phone state={s} dispatch={dispatch} voice={voice} />)
+  expect(screen.getByRole('button', { name: 'Открыть рекомендованный заказ' })).toHaveTextContent(
+    'Юлия · 250 ₽',
+  )
+  expect(screen.getByRole('article', { name: /рекомендован Димой/ })).toHaveAttribute(
+    'data-order-id',
+    s.modalId,
+  )
+  expect(screen.getByText('Выгодно')).toBeInTheDocument()
+  rerender(<Phone state={s} dispatch={dispatch} voice={{ ...voice, processing: true }} />)
+  expect(screen.getByText('Проверяю заказы')).toBeInTheDocument()
+  expect(screen.getByRole('article', { name: /рекомендован Димой/ })).toHaveAttribute(
+    'data-order-id',
+    s.modalId,
+  )
+  rerender(<Phone state={s} dispatch={dispatch} voice={{ ...voice, listening: true, processing: true }} />)
+  expect(screen.getByText('Слушаю')).toBeInTheDocument()
+  expect(screen.queryByText('Проверяю заказы')).not.toBeInTheDocument()
+  expect(screen.queryByRole('article', { name: /рекомендован Димой/ })).not.toBeInTheDocument()
+  rerender(<Phone state={s} dispatch={dispatch} voice={voice} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Закрыть рекомендацию' }))
+  expect(voice.onStopSpeaking).toHaveBeenCalledOnce()
+  expect(dispatch).toHaveBeenCalledWith({ type: 'close', id: s.modalId, generation: s.generation })
+  expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'skip' }))
+})
+
+it('does not present a generic reply as a recommendation for an unrelated focused order', () => {
+  render(<Phone state={initialPhone()} dispatch={vi.fn()} voice={{ ...voiceState(), speaking: true }} />)
+  expect(screen.getByText('Отвечаю')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Открыть рекомендованный заказ' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('article', { name: /рекомендован Димой/ })).not.toBeInTheDocument()
+})
+
+it('shows a clickable reconnect notice above the phone content after Yandex disconnects', () => {
+  const voice = {
+    ...voiceState(),
+    connectionStatus: 'idle' as const,
+    enabled: false,
+    error: 'Сессия Яндекса завершена.',
+  }
+  const { rerender } = render(<Phone state={initialPhone()} dispatch={vi.fn()} voice={voice} />)
+  const notice = screen.getByRole('button', { name: /Яндекс отключён/ }).parentElement!
+  fireEvent.click(within(notice).getByRole('button', { name: /Яндекс отключён/ }))
+  expect(voice.onToggle).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', { name: 'Подключить Яндекс' }))
+  expect(voice.onToggle).toHaveBeenCalledTimes(2)
+  rerender(
+    <Phone state={initialPhone()} dispatch={vi.fn()} voice={{ ...voice, connectionStatus: 'connecting' }} />,
+  )
+  expect(screen.queryByText('Яндекс отключён')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Подключаю Яндекс/ })).toBeDisabled()
+  rerender(
+    <Phone
+      state={initialPhone()}
+      dispatch={vi.fn()}
+      voice={{ ...voice, connectionStatus: 'listening', error: '' }}
+    />,
+  )
+  expect(screen.queryByText('Яндекс отключён')).not.toBeInTheDocument()
 })
