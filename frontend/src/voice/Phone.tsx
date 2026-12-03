@@ -506,6 +506,12 @@ export function Phone({
   )
   const isFeed = s.tab === 'feed' || s.tab === 'priority'
   const answering = Boolean(voice?.speaking && !modal)
+  const recommendedId =
+    voice?.enabled && !voice.listening && (voice.processing || answering) ? responseOrder?.id : undefined
+  // Keep the numbers used by voice commands when moving the recommendation to the top.
+  const cards = sorted
+    .map((order, index) => ({ order, number: index + 1, recommended: order.id === recommendedId }))
+    .sort((a, b) => Number(b.recommended) - Number(a.recommended))
   const time =
     s.historyFrame !== undefined
       ? marketReplay[s.historyFrame].timestamp.slice(11, 16)
@@ -641,29 +647,20 @@ export function Phone({
                         </small>
                       </div>
                     )}
-                    {sorted.map((o, index) => {
+                    {cards.map(({ order: o, number, recommended }) => {
                       const score = estimate(o, s.settings)
                       return (
                         <article
                           key={o.id}
-                          className={`phone-feed-card ${score.tier} ${voice?.enabled && !voice.listening && (voice.processing || answering) && responseOrder?.id === o.id ? 'recommended' : ''}`}
+                          className={`phone-feed-card ${score.tier} ${recommended ? 'recommended' : ''}`}
                         >
                           <button
                             className="phone-feed-open"
                             aria-label={`Открыть заказ ${o.id}`}
                             onClick={() => dispatch({ type: 'select', id: o.id })}
                           >
-                            <span className="phone-order-number">Заказ №{index + 1}</span>
-                            <FeedOrder
-                              order={o}
-                              state={s}
-                              recommended={Boolean(
-                                voice?.enabled &&
-                                !voice.listening &&
-                                (voice.processing || answering) &&
-                                responseOrder?.id === o.id,
-                              )}
-                            />
+                            <span className="phone-order-number">Заказ №{number}</span>
+                            <FeedOrder order={o} state={s} recommended={recommended} />
                             <span className="phone-more">
                               <DesignIcon name="more" />
                             </span>
@@ -676,7 +673,7 @@ export function Phone({
                         </article>
                       )
                     })}
-                    {!sorted.length && !active && !pendingBid && (
+                    {!cards.length && !active && !pendingBid && (
                       <div className="phone-empty">
                         <Route size={32} />
                         <strong>

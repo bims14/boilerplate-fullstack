@@ -22,6 +22,27 @@ it('filters by pickup distance and labels pickup separately from trip length', (
   expect(card.getByLabelText('Подача 0,7 км')).toBeInTheDocument()
   expect(card.getByLabelText('Поездка 3,2 км')).toBeInTheDocument()
 })
+it('shows the recommended order first while preserving the numbers used by voice commands', () => {
+  const initial = initialPhone()
+  const [first, second] = initial.orders
+  const state = { ...initial, focusId: second.id }
+  const dispatch = vi.fn()
+  const voice = voiceState()
+  const { rerender } = render(<Phone state={state} dispatch={dispatch} voice={voice} />)
+
+  expect(screen.getAllByRole('button', { name: /Открыть заказ / })[0]).toHaveAccessibleName(
+    `Открыть заказ ${first.id}`,
+  )
+
+  rerender(<Phone state={state} dispatch={dispatch} voice={{ ...voice, speaking: true }} />)
+  const [recommended, other] = screen.getAllByRole('button', { name: /Открыть заказ / })
+  expect(recommended).toHaveAccessibleName(`Открыть заказ ${second.id}`)
+  expect(recommended).toHaveTextContent('Заказ №2')
+  expect(recommended).toHaveTextContent('Выгодно')
+  expect(other).toHaveTextContent('Заказ №1')
+  fireEvent.click(recommended)
+  expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: second.id })
+})
 it('switches between all four assistant states with working controls', () => {
   const state = initialPhone(),
     voice = voiceState(),
