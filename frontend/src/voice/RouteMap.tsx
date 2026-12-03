@@ -3,13 +3,33 @@ import type { PhoneOrder } from './model'
 export function RouteMap({ order, smart = false }: { order: PhoneOrder; smart?: boolean }) {
   if (order.market !== undefined) {
     return (
-      <div className="phone-history-route">
+      <div
+        className="phone-order-map phone-zone-map"
+        role="group"
+        aria-label={`Зоны маршрута: ${order.from} — ${order.to}`}
+      >
+        <img className="phone-zone-map-image" src="/voice/order-map.svg" alt="" />
+        <div className="phone-zone-map-shade" aria-hidden="true" />
+        <svg
+          className="phone-zone-map-line"
+          viewBox="0 0 350 240"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path d="M75 160 L125 160 Q140 160 140 145 L140 110 Q140 95 155 95 L260 95" />
+        </svg>
         <h2 id="phone-offer-title" aria-label={`Заказ #${order.id}`}>
           {smart ? 'Смарт-уведомление' : 'Заказ'}
         </h2>
-        <p>
-          {order.from} → {order.to} · заказ №{order.id}
-        </p>
+        <div className="phone-zone-map-stop pickup">
+          <span>A</span>
+          <strong>{order.from}</strong>
+        </div>
+        <div className="phone-zone-map-stop destination">
+          <span>B</span>
+          <strong>{order.to}</strong>
+        </div>
+        <span className="phone-zone-map-caption">Схема маршрута</span>
       </div>
     )
   }

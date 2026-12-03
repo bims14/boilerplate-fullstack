@@ -1833,3 +1833,89 @@
   min-width: 0;
   width: 100%;
 }
+
+/* Uploaded scenarios describe zones rather than precise map coordinates. */
+.phone-zone-map {
+  min-height: 250px;
+  isolation: isolate;
+  background: #e9eee2;
+}
+.phone-zone-map-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.85;
+}
+.phone-zone-map-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #ffffffdc, transparent 40%, #ffffff50);
+}
+.phone-zone-map-line {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.phone-zone-map-line path {
+  fill: none;
+  stroke: #77b846;
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 8 6;
+  filter: drop-shadow(0 1px 2px #ffffff);
+}
+.phone-zone-map-stop {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 58%;
+  padding: 5px 10px 5px 5px;
+  border: 1px solid #ffffff;
+  border-radius: 22px;
+  background: #fffffff2;
+  box-shadow: 0 3px 14px #334c2820;
+}
+.phone-zone-map-stop.pickup {
+  left: 10%;
+  top: 62%;
+}
+.phone-zone-map-stop.destination {
+  right: 7%;
+  top: 32%;
+}
+.phone-zone-map-stop > span {
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #48a8e7;
+  color: #fff;
+  font-weight: 700;
+}
+.phone-zone-map-stop.destination > span {
+  background: #78ba40;
+}
+.phone-zone-map-stop strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.phone-zone-map-caption {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  padding: 3px 8px;
+  border-radius: 10px;
+  background: #ffffffd9;
+  color: #687260;
+  font-size: 10px;
+}
