@@ -1,6 +1,14 @@
 import type { PhoneOrder } from './model'
 
-export function RouteMap({ order, smart = false }: { order: PhoneOrder; smart?: boolean }) {
+export function RouteMap({
+  order,
+  smart = false,
+  showTitle = true,
+}: {
+  order: PhoneOrder
+  smart?: boolean
+  showTitle?: boolean
+}) {
   if (order.market !== undefined) {
     return (
       <div
@@ -18,9 +26,11 @@ export function RouteMap({ order, smart = false }: { order: PhoneOrder; smart?: 
         >
           <path d="M75 160 L125 160 Q140 160 140 145 L140 110 Q140 95 155 95 L260 95" />
         </svg>
-        <h2 id="phone-offer-title" aria-label={`Заказ #${order.id}`}>
-          {smart ? 'Смарт-уведомление' : 'Заказ'}
-        </h2>
+        {showTitle && (
+          <h2 id="phone-offer-title" aria-label={`Заказ #${order.id}`}>
+            {smart ? 'Смарт-уведомление' : 'Заказ'}
+          </h2>
+        )}
         <div className="phone-zone-map-stop pickup">
           <span>A</span>
           <strong>{order.from}</strong>
@@ -65,9 +75,11 @@ export function RouteMap({ order, smart = false }: { order: PhoneOrder; smart?: 
         </div>
         <span className="phone-order-map-attribution">Правовые документы</span>
       </div>
-      <h2 id="phone-offer-title" aria-label={`Заказ #${order.id}`}>
-        {smart ? 'Смарт-уведомление' : 'Заказ'}
-      </h2>
+      {showTitle && (
+        <h2 id="phone-offer-title" aria-label={`Заказ #${order.id}`}>
+          {smart ? 'Смарт-уведомление' : 'Заказ'}
+        </h2>
+      )}
     </div>
   )
 }

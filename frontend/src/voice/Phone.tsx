@@ -187,7 +187,7 @@ function TripScreen({
           <button onClick={() => dispatch({ type: 'cancel-trip', id: order.id })}>Отменить поездку</button>
         </div>
         <div className="phone-trip-map" role="group" aria-label={`Маршрут: ${order.from} — ${order.to}`}>
-          <img className="phone-trip-map-image" src="/voice/waiting-map.png" alt="Карта маршрута поездки" />
+          <RouteMap order={order} showTitle={false} />
           <div className="phone-trip-map-controls">
             <a
               className="phone-trip-navigator"

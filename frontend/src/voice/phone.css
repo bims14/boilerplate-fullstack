@@ -1087,12 +1087,12 @@
   aspect-ratio: 390 / 340;
   min-height: 180px;
 }
-.phone-trip-map-image {
+.phone-trip-map > .phone-order-map {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: fill;
+  min-height: 0;
 }
 .phone-trip-map-controls {
   position: absolute;
@@ -1927,4 +1927,11 @@
 .phone-assistant-status.disconnected {
   background: #fff0dc;
   color: #704500;
+}
+
+.phone-trip-map-controls {
+  z-index: 1;
+}
+.phone-trip-map .phone-zone-map-caption {
+  bottom: 64px;
 }
