@@ -110,6 +110,40 @@
   margin-top: 18px;
   padding: 12px 8px;
 }
+.scenario-speed-control {
+  display: grid;
+  gap: 7px;
+  margin-top: 12px;
+  color: #748065;
+  font-size: 12px;
+}
+.scenario-speed-control > div {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.scenario-speed-control button {
+  padding: 8px 5px;
+  border: 1px solid #e1e9d6;
+  border-radius: 7px;
+  background: #fff;
+  color: #6f7865;
+  font-size: 12px;
+}
+.scenario-speed-control button.active {
+  border-color: #9fbd70;
+  background: #f0f7e5;
+  color: #557a27;
+  font-weight: 700;
+}
+.scenario-speed-control button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.scenario-speed-control small {
+  color: #9b6c23;
+  line-height: 1.5;
+}
 .voice-test-buttons {
   display: flex;
   flex-direction: column;

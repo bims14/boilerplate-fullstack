@@ -9,6 +9,8 @@ export function VoiceLogs({
   speechLatency,
   onDownload,
   onDownloadSemifinal,
+  semifinalAudit,
+  semifinalTestOnly = false,
 }: {
   state: PhoneState
   p95: number | null
@@ -16,6 +18,8 @@ export function VoiceLogs({
   speechLatency: number | null
   onDownload: () => void
   onDownloadSemifinal?: (team: string) => void
+  semifinalAudit?: { rows: number; commands: number; replies: number; missingRealTs: number }
+  semifinalTestOnly?: boolean
 }) {
   const [kind, setKind] = useState('all'),
     [search, setSearch] = useState(''),
@@ -65,11 +69,24 @@ export function VoiceLogs({
             onDownloadSemifinal(team)
           }}
         >
+          {semifinalAudit && (
+            <p className="voice-hint" role="status">
+              Проверка log.csv: {semifinalAudit.commands} команд водителя, {semifinalAudit.replies} реплик помощника.
+              {semifinalAudit.missingRealTs > 0
+                ? ` Внимание: у ${semifinalAudit.missingRealTs} из ${semifinalAudit.rows} строк не измерено real_ts — проверьте доступность локального VAD перед отправкой.`
+                : ' У всех строк заполнен real_ts.'}
+            </p>
+          )}
+          {semifinalTestOnly && (
+            <p className="voice-hint" role="alert">
+              Это ускоренный тестовый прогон. Файл будет помечен TEST_ONLY и не подходит для отправки на оценку.
+            </p>
+          )}
           <label>
             Название команды <input required value={team} onChange={(event) => setTeam(event.target.value)} />
           </label>
           <button className="primary" disabled={!team.trim()}>
-            <Download size={16} /> Скачать log.csv
+            <Download size={16} /> {semifinalTestOnly ? 'Скачать тестовый log.csv' : 'Скачать log.csv'}
           </button>
         </form>
       )}

@@ -27,8 +27,10 @@ import {
 } from './model'
 import {
   downloadSemifinalLog,
+  auditSemifinalLog,
   downloadVoiceLogs,
   loadSemifinalLog,
+  loadSemifinalLogTestOnly,
   saveSemifinalLog,
   serializeSemifinalLog,
 } from './exportLogs'
@@ -75,17 +77,28 @@ export function VoiceTestPage({
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const [backupLog, setBackupLog] = useState(loadSemifinalLog)
+  const [backupLogTestOnly, setBackupLogTestOnly] = useState(loadSemifinalLogTestOnly)
+  const [scenarioSpeed, setScenarioSpeed] = useState<1 | 2 | 5 | 10>(1)
+  const [runSpeed, setRunSpeed] = useState<1 | 2 | 5 | 10>(1)
   const { scenario, scenarioStartedAt, contestSpeech } = state
   const semifinalCsv = useMemo(
-    () => serializeSemifinalLog({ scenario, scenarioStartedAt, contestSpeech }),
-    [scenario, scenarioStartedAt, contestSpeech],
+    () => serializeSemifinalLog({ scenario, scenarioStartedAt, contestSpeech }, performance.timeOrigin, runSpeed),
+    [scenario, scenarioStartedAt, contestSpeech, runSpeed],
+  )
+  const semifinalAudit = useMemo(
+    () => {
+      const csv = semifinalCsv ?? backupLog
+      return csv ? auditSemifinalLog(csv) : undefined
+    },
+    [semifinalCsv, backupLog],
   )
   useEffect(() => {
     if (semifinalCsv) {
-      saveSemifinalLog(semifinalCsv)
+      saveSemifinalLog(semifinalCsv, runSpeed > 1)
       setBackupLog(semifinalCsv)
+      setBackupLogTestOnly(runSpeed > 1)
     }
-  }, [semifinalCsv])
+  }, [semifinalCsv, runSpeed])
   const dispatch = useCallback((action: PhoneAction) => {
     if (action.type === 'bid' || (action.type === 'command' && action.intent.kind === 'bid'))
       reduce({ ...action, bidDelayRoll: Math.random() })
@@ -406,10 +419,10 @@ export function VoiceTestPage({
           holdOffer: holdingVoiceOffer,
           pauseScenario: scenarioClockPaused,
         }),
-      1000,
+      1000 / runSpeed,
     )
     return () => clearInterval(timer)
-  }, [state.running, semifinal, dispatch, holdingVoiceOffer, scenarioClockPaused])
+  }, [state.running, semifinal, dispatch, holdingVoiceOffer, scenarioClockPaused, runSpeed])
   useEffect(() => {
     if (!semifinal || !state.running || state.scenarioStartedAt === undefined) return
     const startedAt = state.scenarioStartedAt
@@ -417,7 +430,7 @@ export function VoiceTestPage({
     const timer = setInterval(() => {
       const target = Math.min(
         600,
-        Math.floor((performance.timeOrigin + performance.now() - startedAt) / 1000),
+        Math.floor(((performance.timeOrigin + performance.now() - startedAt) / 1000) * runSpeed),
       )
       while (elapsed < target) {
         elapsed++
@@ -425,7 +438,7 @@ export function VoiceTestPage({
       }
     }, 100)
     return () => clearInterval(timer)
-  }, [semifinal, state.running, state.scenarioStartedAt, dispatch])
+  }, [semifinal, state.running, state.scenarioStartedAt, dispatch, runSpeed])
   // Cancel both playing and still-loading speech whenever the displayed offer changes.
   const displayedOffer = `${state.generation}:${settingsPage ? 'settings' : logsPage ? 'logs' : (state.modalId ?? 'none')}`
   useLayoutEffect(() => () => speechFunctions.current.stop(), [displayedOffer])
@@ -783,11 +796,17 @@ export function VoiceTestPage({
         p95={p95}
         samples={timings.length}
         speechLatency={speech.latency}
+        semifinalAudit={semifinalAudit}
+        semifinalTestOnly={semifinalCsv ? runSpeed > 1 : backupLogTestOnly}
         onDownload={() => downloadVoiceLogs(state, speechSettings, timings, speech.latency)}
         onDownloadSemifinal={
           (semifinalCsv ?? backupLog)
             ? (team) => {
-                downloadSemifinalLog((semifinalCsv ?? backupLog)!, team)
+                downloadSemifinalLog(
+                  (semifinalCsv ?? backupLog)!,
+                  team,
+                  semifinalCsv ? runSpeed > 1 : backupLogTestOnly,
+                )
               }
             : undefined
         }
@@ -880,6 +899,8 @@ export function VoiceTestPage({
             disabled={Boolean(state.activeId || pendingBid || (semifinal && state.running))}
             onLoad={(scenario) => {
               reset()
+              setScenarioSpeed(1)
+              setRunSpeed(1)
               dispatch({ type: 'load-scenario', scenario })
             }}
           />
@@ -898,9 +919,10 @@ export function VoiceTestPage({
           <button
             className="voice-start primary"
             disabled={semifinal && state.scenarioStartedAt !== undefined}
-            onClick={() =>
+            onClick={() => {
+              setRunSpeed(scenarioSpeed)
               dispatch({ type: 'toggle', startedAt: performance.timeOrigin + performance.now() })
-            }
+            }}
           >
             {state.running ? <Pause size={16} /> : <Play size={16} />}{' '}
             {semifinal && state.scenarioStartedAt !== undefined
@@ -911,6 +933,28 @@ export function VoiceTestPage({
                 ? 'Приостановить поток'
                 : 'Запустить поток'}
           </button>
+          {state.scenario && (
+            <div className="scenario-speed-control" aria-label="Скорость сценария">
+              <span>Скорость теста</span>
+              <div role="group" aria-label="Ускорение сценария">
+                {([1, 2, 5, 10] as const).map((speed) => (
+                  <button
+                    key={speed}
+                    type="button"
+                    className={scenarioSpeed === speed ? 'active' : ''}
+                    aria-pressed={scenarioSpeed === speed}
+                    disabled={state.running || state.scenarioStartedAt !== undefined}
+                    onClick={() => setScenarioSpeed(speed)}
+                  >
+                    {speed}×
+                  </button>
+                ))}
+              </div>
+              {scenarioSpeed > 1 && (
+                <small>Ускоренный тест · CSV получит суффикс TEST_ONLY и не подходит для оценки.</small>
+              )}
+            </div>
+          )}
           <div className="voice-test-buttons">
             {semifinal ? null : historicalFrame ? (
               <button
@@ -960,7 +1004,9 @@ export function VoiceTestPage({
               {state.running
                 ? scenarioClockPaused
                   ? 'Ждём решения · время сценария на паузе'
-                  : 'Поток идёт'
+                  : runSpeed > 1
+                    ? `Тест идёт · ${runSpeed}×`
+                    : 'Поток идёт'
                 : 'На паузе'}
             </span>
           </div>

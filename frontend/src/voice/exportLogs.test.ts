@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { initialPhone, phoneReducer } from './model'
 import { speechDefaults, parseFastCommand } from './speech'
-import { serializeSemifinalLog, serializeVoiceLogs } from './exportLogs'
+import { auditSemifinalLog, serializeSemifinalLog, serializeVoiceLogs } from './exportLogs'
 import { importVoiceScenarios, parseCSV } from './importScenario'
 
 it('exports spoken events with official CSV columns, shift time and audio times', () => {
@@ -69,6 +69,18 @@ it('exports spoken events with official CSV columns, shift time and audio times'
   })
   expect([offer, driver, reply].map(({ real_ts }) => real_ts.slice(-4))).toEqual(['.450', '.060', '.410'])
   expect(parseCSV(csv)).toHaveLength(3)
+  expect(auditSemifinalLog(csv)).toEqual({ rows: 3, commands: 1, replies: 2, missingRealTs: 0 })
+  const [fastOffer, fastDriver] = parseCSV(serializeSemifinalLog(state, origin, 2)!)
+  expect(fastOffer.ts).toBe('2025-12-01 09:00:02')
+  expect(fastDriver.ts).toBe('2025-12-01 09:00:05')
+})
+
+it('flags missing real timestamps before the team submits the semifinal log', () => {
+  expect(
+    auditSemifinalLog(
+      'ts,speaker,order_id,action,bid,text,real_ts\n2025-12-01 09:00:02,driver,42,command,,Ставь 450,',
+    ),
+  ).toEqual({ rows: 1, commands: 1, replies: 0, missingRealTs: 1 })
 })
 it('exports chronological structured commands, diagnostics, settings and orders without mutating the journal', () => {
   let state = initialPhone()

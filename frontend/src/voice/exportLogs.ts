@@ -2,6 +2,7 @@ import type { PhoneState } from './model'
 import type { SpeechSettings } from './speech'
 import { voiceDeliveryStats } from './voiceDelivery'
 import { voiceSpeedStats } from './voiceSpeed'
+import { parseCSV } from './importScenario'
 export function serializeVoiceLogs(
   state: PhoneState,
   speech: SpeechSettings,
@@ -54,7 +55,19 @@ export function downloadVoiceLogs(
 }
 
 const semifinalLogKey = 'drivee.semifinal.log.v1'
+const semifinalLogTestOnlyKey = `${semifinalLogKey}.test-only`
 const csvHeader = 'ts,speaker,order_id,action,bid,text,real_ts'
+
+export function auditSemifinalLog(csv: string) {
+  if (csv.split(/\r?\n/, 1)[0] !== csvHeader) throw new Error('В log.csv неверные колонки.')
+  const rows = parseCSV(csv)
+  return {
+    rows: rows.length,
+    commands: rows.filter((row) => row.speaker === 'driver').length,
+    replies: rows.filter((row) => row.speaker === 'assistant').length,
+    missingRealTs: rows.filter((row) => !row.real_ts).length,
+  }
+}
 
 function localTimestamp(milliseconds: number) {
   const date = new Date(milliseconds)
@@ -65,6 +78,7 @@ function localTimestamp(milliseconds: number) {
 export function serializeSemifinalLog(
   state: Pick<PhoneState, 'scenario' | 'scenarioStartedAt' | 'contestSpeech'>,
   timeOrigin = performance.timeOrigin,
+  timeScale = 1,
 ) {
   const { scenario, scenarioStartedAt: startedAt } = state
   if (!scenario?.semifinal || startedAt === undefined) return undefined
@@ -94,7 +108,7 @@ export function serializeSemifinalLog(
     const moment = driver ? d.speech_end_perf_ms : d.playback_start_perf_ms
     const measured = typeof moment === 'number' && Number.isFinite(moment)
     const real = measured ? timeOrigin + moment : undefined
-    const offset = real === undefined ? at : Math.floor((real - startedAt) / 1000)
+    const offset = real === undefined ? at : Math.floor(((real - startedAt) / 1000) * timeScale)
     if (offset < 0 || offset >= scenario.duration) continue
     const id = String(driver ? d.item_id : d.utterance_id)
     const key = `${driver ? 'driver' : 'assistant'}:${id}`
@@ -140,9 +154,10 @@ export function serializeSemifinalLog(
   return [csvHeader, ...rows.map(({ fields }) => fields.map(escape).join(','))].join('\r\n') + '\r\n'
 }
 
-export function saveSemifinalLog(csv: string) {
+export function saveSemifinalLog(csv: string, testOnly = false) {
   try {
     localStorage.setItem(semifinalLogKey, csv)
+    localStorage.setItem(semifinalLogTestOnlyKey, String(testOnly))
   } catch {
     /* Storage is optional in private mode. */
   }
@@ -156,9 +171,18 @@ export function loadSemifinalLog() {
   }
 }
 
-export function downloadSemifinalLog(csv: string, team: string) {
+export function loadSemifinalLogTestOnly() {
+  try {
+    return localStorage.getItem(semifinalLogTestOnlyKey) === 'true'
+  } catch {
+    return false
+  }
+}
+
+export function downloadSemifinalLog(csv: string, team: string, testOnly = false) {
   const safeTeam = team.trim().replace(/[\\/:*?"<>|]|\p{Cc}/gu, '_')
-  download(csv, 'text/csv', safeTeam ? `${safeTeam}_log.csv` : 'log.csv')
+  const suffix = testOnly ? '_TEST_ONLY' : ''
+  download(csv, 'text/csv', safeTeam ? `${safeTeam}${suffix}_log.csv` : `${suffix ? 'TEST_ONLY_' : ''}log.csv`)
 }
 
 function download(content: string, type: string, name: string) {
