@@ -92,7 +92,10 @@ export interface YandexCommandResult {
 export function captureYandexBinding(state: PhoneState): YandexBinding {
   const context = yandexVoiceContext(state)
   const recorded = recordedOrders(state)
-  const lastSpoken = state.scenario?.semifinal ? state.lastSpokenOrderId : undefined
+  const incoming =
+    context.screen_mode === 'smart_notification' ? (context.active_order_id ?? undefined) : undefined
+  const incomingOrder = state.orders.find((o) => o.id === incoming)
+  const lastSpoken = incoming ?? (state.scenario?.semifinal ? state.lastSpokenOrderId : undefined)
   const orders = (recorded ?? rankedOrders(state)).map((o) => ({
     id: o.id,
     revision: o.bidAttempt ?? 0,
@@ -101,7 +104,17 @@ export function captureYandexBinding(state: PhoneState): YandexBinding {
   return {
     generation: state.generation,
     orderId: state.scenario?.semifinal ? lastSpoken : (context.active_order_id ?? undefined),
-    ...(state.lastSpokenOffer ? { spokenOffer: state.lastSpokenOffer } : {}),
+    ...(incomingOrder
+      ? {
+          spokenOffer: {
+            id: incomingOrder.id,
+            revision: incomingOrder.bidAttempt ?? 0,
+            price: incomingOrder.price,
+          },
+        }
+      : state.lastSpokenOffer
+        ? { spokenOffer: state.lastSpokenOffer }
+        : {}),
     mode: context.screen_mode,
     activeOffer: state.scenario?.semifinal
       ? Boolean(lastSpoken && context.order_actions_enabled)
@@ -281,6 +294,11 @@ export async function executeYandexCommand(
       next = phoneReducer(state, action)
     if (next === state) return reject('Заказ уже недоступен. Действие не выполнено.')
     // Apply the exact action/roll evaluated above; the reducer checks it again.
+    if (
+      intent.kind === 'accept' &&
+      (next.activeId !== target?.id || next.orders.find((o) => o.id === target?.id)?.status !== 'accepted')
+    )
+      return reject('Не удалось принять заказ. Действие не выполнено.')
     apply(action)
     const message = next.logs.find(
       (log) => log.kind === 'assistant' && log.id > (state.logs[0]?.id ?? 0),

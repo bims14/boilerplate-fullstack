@@ -291,3 +291,23 @@ it.each(['Дима сбылась фильтры', 'Дима сбылось фи
     expect(calls).toHaveLength(0)
   },
 )
+
+it('binds a silent incoming notification to the open order instead of a previously spoken recommendation', async () => {
+  const [scenario] = importVoiceScenarios({
+    'orders.csv':
+      'order_id,created_ts,from_zone,to_zone,trip_distance_m,trip_duration_s,passenger_price\n42,2025-12-01 09:00:00,1,2,2000,300,50\n43,2025-12-01 09:00:00,1,2,2000,300,800',
+    'feed_snapshots.csv':
+      'shift_id,driver_id,ts,driver_zone,order_ids,pickup_m\n1,2,2025-12-01 09:00:00,1,43,200',
+    'smart_notifications.csv':
+      'shift_id,driver_id,order_id,sent_ts,price,pickup_m\n1,2,42,2025-12-01 09:00:01,50,1500',
+  })
+  apply({ type: 'load-scenario', scenario })
+  apply({ type: 'toggle' })
+  apply({ type: 'diagnostic', text: 'Озвучено', details: { event: 'recommend', order_id: '43', price: 800 } })
+  apply({ type: 'tick' })
+  expect(state.modalId).toBe('42')
+  expect(captureYandexBinding(state).orderId).toBe('42')
+  expect((await command('бери')).ok).toBe(true)
+  expect(state.activeId).toBe('42')
+  expect(state.orders.find((o) => o.id === '43')?.status).toBe('feed')
+})

@@ -66,13 +66,17 @@ function shortScenario() {
       'shift_id,driver_id,order_id,sent_ts,price,pickup_m\n1,1,soon,2025-12-01 00:00:00,900,1000',
   })[0]
 }
+let nextUploadedScenario: VoiceScenario | undefined
 vi.mock('./ScenarioUpload', () => ({
   ScenarioUpload: ({ onLoad }: { onLoad: (scenario: VoiceScenario) => void }) => (
-    <button onClick={() => onLoad(shortScenario())}>Загрузить короткий сценарий</button>
+    <button onClick={() => onLoad(nextUploadedScenario ?? shortScenario())}>
+      Загрузить короткий сценарий
+    </button>
   ),
 }))
 
 afterEach(() => {
+  nextUploadedScenario = undefined
   localStorage.clear()
   yandex.status = 'idle'
   yandex.processing = false
@@ -220,7 +224,7 @@ it('silently loads CSV replay and expires the recommendation while the driver sp
   fireEvent.click(screen.getByRole('button', { name: 'Запустить поток' }))
   act(() => vi.advanceTimersByTime(1000))
   expect(yandex.speakOffer).toHaveBeenCalledOnce()
-  expect(screen.getByText(/Дима рекомендует этот заказ/)).toBeInTheDocument()
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
   const clock = document.querySelector('.voice-test-clock')!
   const before = clock.textContent
   yandex.inputSpeaking = true
@@ -228,7 +232,31 @@ it('silently loads CSV replay and expires the recommendation while the driver sp
   for (let i = 0; i < 20; i++) act(() => vi.advanceTimersByTime(1000))
   expect(clock.textContent).not.toBe(before)
   expect(clock).not.toHaveTextContent('время сценария на паузе')
-  expect(screen.queryByText(/Дима рекомендует этот заказ/)).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(yandex.speech.stop).toHaveBeenCalled()
+  unmount()
+})
+
+it.each([50, 950])('voices an incoming CSV popup only when its %s ruble fare is profitable', (price) => {
+  vi.useFakeTimers()
+  localStorage.setItem(
+    'drivee.speech.v1',
+    JSON.stringify({ ...speechDefaults, engine: 'yandex', enabled: true }),
+  )
+  localStorage.setItem('drivee.pricing.v1', JSON.stringify({ costPerKm: 100, commission: 0.1 }))
+  yandex.status = 'listening'
+  const { unmount } = render(<VoiceTestPage />)
+  const scenario = shortScenario()
+  scenario.orders[0].price = price
+  scenario.frames[0].orders[0].price = price
+  scenario.notifications[0].price = price
+  // Use the existing importer mock to provide each scenario without file I/O.
+  nextUploadedScenario = scenario
+  fireEvent.click(screen.getByRole('button', { name: 'Загрузить короткий сценарий' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Запустить поток' }))
+  act(() => vi.advanceTimersByTime(1000))
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  expect(yandex.speakOffer).toHaveBeenCalledTimes(price === 950 ? 1 : 0)
+  expect(yandex.speech.speak).not.toHaveBeenCalled()
   unmount()
 })

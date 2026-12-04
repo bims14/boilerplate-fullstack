@@ -325,3 +325,44 @@ it('shows the disconnected state inside the assistant header and reconnects on c
   expect(status).not.toHaveClass('disconnected')
   expect(status).not.toHaveTextContent('Яндекс отключён')
 })
+
+it.each([50, 950])('opens an uploaded CSV notification at %s rubles as a full incoming screen', (price) => {
+  const [scenario] = importVoiceScenarios({
+    'orders.csv': `order_id,created_ts,from_zone,to_zone,trip_distance_m,trip_duration_s,passenger_price\n42,2025-12-01 09:00:00,1,2,2000,300,${price}`,
+    'feed_snapshots.csv':
+      'shift_id,driver_id,ts,driver_zone,order_ids,pickup_m\n1,2,2025-12-01 09:00:00,1,42,1500',
+    'smart_notifications.csv': `shift_id,driver_id,order_id,sent_ts,price,pickup_m\n1,2,42,2025-12-01 09:00:01,${price},1500`,
+  })
+  let state = phoneReducer(initialPhone(), { type: 'load-scenario', scenario })
+  state.modalId = undefined
+  state.modalReason = undefined
+  state.modalUntil = undefined
+  state = phoneReducer(state, { type: 'toggle' })
+  state.modalId = undefined
+  state.modalReason = undefined
+  state.modalUntil = undefined
+  state = phoneReducer(state, { type: 'tick' })
+  expect(state.modalId).toBe('42')
+  expect(state.modalReason).toBe('nearby')
+  const dispatch = vi.fn()
+  const { rerender } = render(<Phone state={state} dispatch={dispatch} />)
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText('Смарт-уведомление')).toBeInTheDocument()
+  expect(dialog.getByRole('group', { name: /Зоны маршрута/ })).toBeInTheDocument()
+  expect(dialog.getByRole('button', { name: `Принять за ${price} ₽` })).toBeInTheDocument()
+  expect(dialog.getByRole('button', { name: 'Пропустить заказ' })).toBeInTheDocument()
+  expect(screen.queryByText(/Смарт-уведомление · заказ #/)).not.toBeInTheDocument()
+  state = phoneReducer(state, {
+    type: 'command',
+    text: 'бери',
+    generation: state.generation,
+    orderId: '42',
+    intent: { kind: 'accept', price: 0, pickup_m: 0 },
+  })
+  expect(state.activeId).toBe('42')
+  // Even switching tabs cannot hide the active trip behind the feed.
+  state = phoneReducer(state, { type: 'tab', tab: 'income' })
+  rerender(<Phone state={state} dispatch={dispatch} />)
+  expect(screen.getByRole('region', { name: 'Поездка · заказ #42' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})

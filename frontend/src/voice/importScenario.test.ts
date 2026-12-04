@@ -123,7 +123,7 @@ it('supports quoted CSV, BOM and CRLF, and rejects broken references or pickup l
   expect(() => importVoiceScenarios({})).toThrow('все три')
 })
 
-it.each([0.24, 2])('opens an imported smart popup only for a nearby notification: %s km', (pickupKm) => {
+it.each([0.24, 2])('opens an imported CSV notification as an incoming popup at: %s km', (pickupKm) => {
   const scenario = imported()
   scenario.frames = [{ ...scenario.frames[0], orders: [] }]
   scenario.notifications = [{ at: 5, orderId: '3', price: 700, pickupKm }]
@@ -131,7 +131,7 @@ it.each([0.24, 2])('opens an imported smart popup only for a nearby notification
   state = phoneReducer(state, { type: 'toggle' })
   for (let i = 0; i < 5; i++) state = phoneReducer(state, { type: 'tick' })
   expect(state.modalId).toBe('3')
-  expect(state.modalReason).toBe(pickupKm < 0.5 ? 'nearby' : 'profitable')
+  expect(state.modalReason).toBe('nearby')
   expect(visibleOrders(state).map((o) => o.id)).toContain('3')
 })
 

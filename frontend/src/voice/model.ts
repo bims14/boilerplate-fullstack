@@ -430,7 +430,9 @@ function reconcile(s: PhoneState, allowOffer: boolean) {
           (s.modalUntil !== undefined &&
             ((s.modalReason === 'profitable' && estimate(o, s.settings).tier === 'ordinary') ||
               (s.modalReason === 'nearby' &&
-                !(s.settings.nearbyKm > 0 && o.pickupKm <= s.settings.nearbyKm))))))
+                !(s.scenario
+                  ? (o.notificationUntil ?? 0) > s.time
+                  : s.settings.nearbyKm > 0 && o.pickupKm <= s.settings.nearbyKm))))))
     ) {
       log(s, 'diagnostic', 'Предложение отозвано.', s.modalId, {
         event: 'offer_revoked',
@@ -456,9 +458,9 @@ function reconcile(s: PhoneState, allowOffer: boolean) {
         ((s.scenario
           ? estimate(o, s.settings).tier !== 'ordinary'
           : estimate(o, s.settings).tier === 'great') ||
-          (s.settings.nearbyKm > 0 &&
-            o.pickupKm <= s.settings.nearbyKm &&
-            (!s.scenario || (o.notificationUntil ?? 0) > s.time))),
+          (s.scenario
+            ? (o.notificationUntil ?? 0) > s.time
+            : s.settings.nearbyKm > 0 && o.pickupKm <= s.settings.nearbyKm)),
     )
     // Offers arriving while the driver is deciding stay in the feed; never queue dialogs.
     if (!allowOffer || s.modalId || s.activeId || s.orders.some((o) => o.status === 'bid')) {
@@ -466,7 +468,10 @@ function reconcile(s: PhoneState, allowOffer: boolean) {
       // considered again after the current decision, while still available.
       s.alerted.push(
         ...candidates
-          .filter((o) => o.pickupKm <= s.settings.nearbyKm && estimate(o, s.settings).tier === 'ordinary')
+          .filter(
+            (o) =>
+              !s.scenario && o.pickupKm <= s.settings.nearbyKm && estimate(o, s.settings).tier === 'ordinary',
+          )
           .map((o) => o.id),
       )
       return
@@ -481,10 +486,9 @@ function reconcile(s: PhoneState, allowOffer: boolean) {
             estimate(b, s.settings).rate - estimate(a, s.settings).rate,
         )[0]
     if (best) {
-      const nearby =
-        best.pickupKm <= s.settings.nearbyKm &&
-        s.settings.nearbyKm > 0 &&
-        (!s.scenario || (best.notificationUntil ?? 0) > s.time)
+      const nearby = s.scenario
+        ? (best.notificationUntil ?? 0) > s.time
+        : best.pickupKm <= s.settings.nearbyKm && s.settings.nearbyKm > 0
       s.modalReason = nearby ? 'nearby' : 'profitable'
       s.modalId = best.id
       s.focusId = best.id
@@ -610,6 +614,8 @@ function act(
 function takeOrder(s: PhoneState, o: PhoneOrder) {
   o.status = 'accepted'
   s.activeId = o.id
+  s.tab = 'feed'
+  s.modalReason = undefined
   s.phase = 'pickup'
   s.until = s.time + o.pickupMin * 60
   s.modalId = undefined
@@ -901,10 +907,10 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
             order.pickupKm = event.pickupKm
             order.pickupMin = (event.pickupKm / defaults.speedKmh) * 60
             order.notificationUntil = event.at + 8
+            order.expires = Math.min(Math.max(order.expires, event.at + 8), template?.expiresAt ?? Infinity)
             if (
-              order.pickupKm <= s.settings.nearbyKm &&
               !a.holdOffer &&
-              !s.modalId &&
+              (!s.modalId || s.modalReason === 'profitable') &&
               !s.activeId &&
               !s.orders.some((o) => o.status === 'bid') &&
               estimate(order, s.settings).fits

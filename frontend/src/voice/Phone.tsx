@@ -552,10 +552,6 @@ export function Phone({
     )
   const sorted = rankedOrders(s)
   const recorded = recordedOrders(s)
-  const recordedNotices =
-    recorded && s.running
-      ? s.scenario?.notifications.slice(0, s.notificationIndex).filter(({ at }) => at + 8 > s.time)
-      : undefined
   const response = s.logs.find((entry) => entry.kind === 'assistant' || entry.kind === 'action')
   const isFeed = s.tab === 'feed' || s.tab === 'priority'
   const connected = voice?.connectionStatus === undefined || voice.connectionStatus === 'listening'
@@ -657,7 +653,7 @@ export function Phone({
                 </button>
               </div>
             )}
-          {active && isFeed && !recorded ? (
+          {active ? (
             <TripScreen key={active.id} order={active} state={s} dispatch={dispatch} />
           ) : (
             <>
@@ -776,11 +772,6 @@ export function Phone({
               <div className="phone-content" inert={Boolean(modal)}>
                 {s.tab === 'feed' || s.tab === 'priority' ? (
                   <>
-                    {recordedNotices?.map(({ at, orderId, price }) => (
-                      <div className="phone-tab-note" key={`${at}:${orderId}`}>
-                        Смарт-уведомление · заказ #{orderId} · {price} ₽
-                      </div>
-                    ))}
                     {(s.settings.minPrice > 0 || s.settings.maxPickup > 0) && (
                       <div className="phone-tab-note" role="status">
                         {filterSummary(s.settings)} · найдено {feed.length}
