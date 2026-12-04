@@ -98,6 +98,15 @@ it('opens the recorded feed sorted by income and marks only the top three profit
   expect(beneficialIds()).toEqual(['5'])
   expect(highlightedIds()).toEqual(['5'])
   expect(statusIds()).toEqual(['5'])
+
+  // The recorded snapshot still contains a high-rate skipped order. It must
+  // not sit above the three green, currently actionable cards.
+  const skipped = structuredClone(state)
+  skipped.orders.find((order) => order.id === '5')!.status = 'skipped'
+  rerender(<Phone state={skipped} dispatch={dispatch} />)
+  expect(orderIds().slice(0, 3)).toEqual(['2', '3', '4'])
+  expect(beneficialIds()).toEqual(['2', '3', '4'])
+  expect(orderIds().indexOf('5')).toBeGreaterThan(2)
 })
 it('switches between all four assistant states with working controls', () => {
   const state = initialPhone(),

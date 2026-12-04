@@ -598,7 +598,11 @@ export function Phone({
       .slice(0, 3)
       .map(({ order }) => order.id),
   )
-  const cards = rankedCards
+  // Recorded snapshots retain unavailable/filtered cards for context. The
+  // highlighted actionable offers must still lead the displayed list.
+  const cards = [...rankedCards].sort(
+    (a, b) => Number(beneficialIds.has(b.order.id)) - Number(beneficialIds.has(a.order.id)),
+  )
   const activeAssistant = assistantState !== 'idle' || (enabled && voice?.connectionStatus === 'listening')
   const time =
     s.historyFrame !== undefined
