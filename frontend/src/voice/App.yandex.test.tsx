@@ -133,7 +133,7 @@ it.each(['Заказ рядом', 'Очень выгодный заказ'])(
     if (button === 'Заказ рядом') expect(screen.getByRole('dialog')).toBeInTheDocument()
     else {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-      expect(screen.getByText('Дима рекомендует этот заказ')).toBeInTheDocument()
+      expect(screen.getByText(/Дима рекомендует этот заказ/)).toBeInTheDocument()
     }
     expect(yandex.speakOffer).toHaveBeenCalledTimes(button === 'Заказ рядом' ? 0 : 1)
     if (button !== 'Заказ рядом')
@@ -220,7 +220,7 @@ it('silently loads CSV replay and expires the recommendation while the driver sp
   fireEvent.click(screen.getByRole('button', { name: 'Запустить поток' }))
   act(() => vi.advanceTimersByTime(1000))
   expect(yandex.speakOffer).toHaveBeenCalledOnce()
-  expect(screen.getByText('Дима рекомендует этот заказ')).toBeInTheDocument()
+  expect(screen.getByText(/Дима рекомендует этот заказ/)).toBeInTheDocument()
   const clock = document.querySelector('.voice-test-clock')!
   const before = clock.textContent
   yandex.inputSpeaking = true
@@ -228,7 +228,7 @@ it('silently loads CSV replay and expires the recommendation while the driver sp
   for (let i = 0; i < 20; i++) act(() => vi.advanceTimersByTime(1000))
   expect(clock.textContent).not.toBe(before)
   expect(clock).not.toHaveTextContent('время сценария на паузе')
-  expect(screen.queryByText('Дима рекомендует этот заказ')).not.toBeInTheDocument()
+  expect(screen.queryByText(/Дима рекомендует этот заказ/)).not.toBeInTheDocument()
   expect(yandex.speech.stop).toHaveBeenCalled()
   unmount()
 })

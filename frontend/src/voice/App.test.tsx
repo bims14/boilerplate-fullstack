@@ -154,12 +154,12 @@ it('keeps a single recommendation in the feed while several profitable orders ar
   const add = screen.getByRole('button', { name: 'Очень выгодный заказ' })
   fireEvent.click(add)
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  expect(screen.getByText('Дима рекомендует этот заказ')).toBeInTheDocument()
+  expect(screen.getByText(/Дима рекомендует этот заказ/)).toBeInTheDocument()
   expect(voice.speak).toHaveBeenCalledTimes(1)
   fireEvent.click(add)
   fireEvent.click(screen.getByRole('button', { name: 'Заказ рядом' }))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  expect(screen.getAllByText('Дима рекомендует этот заказ')).toHaveLength(1)
+  expect(screen.getAllByText(/Дима рекомендует этот заказ/)).toHaveLength(1)
   expect(voice.speak).toHaveBeenCalledTimes(1)
   const stopped = voice.stop.mock.calls.length
   fireEvent.click(screen.getByRole('button', { name: 'Пропусти' }))
@@ -168,7 +168,7 @@ it('keeps a single recommendation in the feed while several profitable orders ar
   expect(voice.speak).toHaveBeenCalledTimes(2)
   expect(screen.getByRole('button', { name: 'Открыть заказ 1-1004' })).toBeInTheDocument()
   fireEvent.click(add)
-  expect(screen.getByText('Дима рекомендует этот заказ')).toBeInTheDocument()
+  expect(screen.getByText(/Дима рекомендует этот заказ/)).toBeInTheDocument()
   expect(voice.speak).toHaveBeenCalledTimes(3)
 })
 

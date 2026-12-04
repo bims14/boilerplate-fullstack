@@ -27,8 +27,10 @@ import {
 } from './model'
 import {
   downloadSemifinalLog,
+  auditSemifinalLog,
   downloadVoiceLogs,
   loadSemifinalLog,
+  loadSemifinalLogTestOnly,
   saveSemifinalLog,
   serializeSemifinalLog,
 } from './exportLogs'
@@ -75,15 +77,21 @@ export function VoiceTestPage({
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const [backupLog, setBackupLog] = useState(loadSemifinalLog)
+  const [backupLogTestOnly, setBackupLogTestOnly] = useState(loadSemifinalLogTestOnly)
   const { scenario, scenarioStartedAt, contestSpeech } = state
   const semifinalCsv = useMemo(
     () => serializeSemifinalLog({ scenario, scenarioStartedAt, contestSpeech }),
     [scenario, scenarioStartedAt, contestSpeech],
   )
+  const semifinalAudit = useMemo(() => {
+    const csv = semifinalCsv ?? backupLog
+    return csv ? auditSemifinalLog(csv) : undefined
+  }, [semifinalCsv, backupLog])
   useEffect(() => {
     if (semifinalCsv) {
       saveSemifinalLog(semifinalCsv)
       setBackupLog(semifinalCsv)
+      setBackupLogTestOnly(false)
     }
   }, [semifinalCsv])
   const dispatch = useCallback((action: PhoneAction) => {
@@ -767,11 +775,17 @@ export function VoiceTestPage({
         p95={p95}
         samples={timings.length}
         speechLatency={speech.latency}
+        semifinalAudit={semifinalAudit}
+        semifinalTestOnly={semifinalCsv ? false : backupLogTestOnly}
         onDownload={() => downloadVoiceLogs(state, speechSettings, timings, speech.latency)}
         onDownloadSemifinal={
           (semifinalCsv ?? backupLog)
             ? (team) => {
-                downloadSemifinalLog((semifinalCsv ?? backupLog)!, team)
+                downloadSemifinalLog(
+                  (semifinalCsv ?? backupLog)!,
+                  team,
+                  semifinalCsv ? false : backupLogTestOnly,
+                )
               }
             : undefined
         }
@@ -882,9 +896,9 @@ export function VoiceTestPage({
           <button
             className="voice-start primary"
             disabled={semifinal && state.scenarioStartedAt !== undefined}
-            onClick={() =>
+            onClick={() => {
               dispatch({ type: 'toggle', startedAt: performance.timeOrigin + performance.now() })
-            }
+            }}
           >
             {state.running ? <Pause size={16} /> : <Play size={16} />}{' '}
             {semifinal && state.scenarioStartedAt !== undefined

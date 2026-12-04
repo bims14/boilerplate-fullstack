@@ -1391,39 +1391,16 @@
 .phone-content::-webkit-scrollbar {
   display: none;
 }
-.phone-best-orders {
-  margin: 0 0 8px;
-  padding: 8px 16px;
-  background: white;
-  border-block: 1px solid var(--phone-line);
-}
-.phone-best-orders h2 {
-  margin: 0 0 4px;
-  font-size: 14px;
-  font-weight: 700;
-}
-.phone-best-orders button {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  min-height: 32px;
-  padding: 4px 0;
-  color: inherit;
-  font-size: 13px;
-  background: transparent;
-  border: 0;
-  border-top: 1px solid var(--phone-line);
-}
-.phone-best-orders button strong {
-  white-space: nowrap;
-}
 .phone-feed-card,
 .phone-feed-card.good,
 .phone-feed-card.great {
   margin: 0 0 8px;
   border: solid var(--phone-line);
   border-width: 1px 0;
+}
+.phone-feed-card.phone-feed-card--beneficial {
+  background: #f6fbe9;
+  border-color: #dce7c9;
 }
 .phone-feed-card.recommended {
   border-color: var(--phone-action);

@@ -33,11 +33,11 @@ function VoiceWave() {
 function FeedOrder({
   order: o,
   state,
-  recommended,
+  beneficial,
 }: {
   order: PhoneOrder
   state: PhoneState
-  recommended: boolean
+  beneficial: boolean
 }) {
   const { suggested } = assessFare(o, state)
   const km = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 1 })
@@ -87,7 +87,7 @@ function FeedOrder({
       </div>
       <div className="phone-feed-tags">
         {!state.scenario && <span>{o.payment === 'cash' ? 'Наличные' : 'Перевод'}</span>}
-        {recommended ? (
+        {beneficial ? (
           <span className="benefit">Выгодно</span>
         ) : (
           suggested !== undefined && <span>Можно предложить {suggested} ₽</span>
@@ -581,24 +581,28 @@ export function Phone({
               : 'idle'
   const highlightedId =
     assistantState === 'recommending' || assistantState === 'evaluating' ? recommendation?.id : undefined
-  // Keep the numbers used by voice commands when moving the recommendation to the top.
-  const cards = (recorded ?? sorted)
-    .map((order, index) => ({ order, number: index + 1, recommended: order.id === highlightedId }))
-    .sort((a, b) => {
-      const left = estimate(a.order, s.settings),
-        right = estimate(b.order, s.settings)
-      return (
-        Number(right.tier !== 'ordinary') - Number(left.tier !== 'ordinary') ||
-        right.rate - left.rate ||
-        a.order.pickupKm - b.order.pickupKm ||
-        a.number - b.number
-      )
-    })
-  const bestOrders = feed
-    .map((order) => ({ order, score: estimate(order, s.settings) }))
-    .filter(({ score }) => score.tier !== 'ordinary')
-    .sort((a, b) => b.score.rate - a.score.rate || a.order.pickupKm - b.order.pickupKm)
-    .slice(0, 5)
+  // Keep voice-command numbers tied to the original order of the feed.
+  const feedCards = (recorded ?? sorted).map((order, index) => ({
+    order,
+    number: index + 1,
+    score: estimate(order, s.settings),
+    recommended: order.id === highlightedId,
+  }))
+  const rankedCards = [...feedCards].sort(
+    (a, b) =>
+      Number(b.score.tier !== 'ordinary') - Number(a.score.tier !== 'ordinary') ||
+      b.score.rate - a.score.rate ||
+      a.order.pickupKm - b.order.pickupKm ||
+      a.number - b.number,
+  )
+  const visibleIds = new Set(feed.map((order) => order.id))
+  const beneficialIds = new Set(
+    rankedCards
+      .filter(({ order, score }) => visibleIds.has(order.id) && score.tier !== 'ordinary')
+      .slice(0, 3)
+      .map(({ order }) => order.id),
+  )
+  const cards = rankedCards
   const activeAssistant = assistantState !== 'idle' || (enabled && voice?.connectionStatus === 'listening')
   const time =
     s.historyFrame !== undefined
@@ -797,31 +801,12 @@ export function Phone({
                         </small>
                       </div>
                     )}
-                    {bestOrders.length > 0 && (
-                      <section className="phone-best-orders" aria-labelledby="phone-best-orders-title">
-                        <h2 id="phone-best-orders-title">Выгодные заказы</h2>
-                        {bestOrders.map(({ order, score }) => {
-                          const number = cards.find((card) => card.order.id === order.id)?.number
-                          return (
-                            <button
-                              type="button"
-                              key={order.id}
-                              aria-label={`Открыть выгодный заказ ${order.id}, ${score.rate} ₽/ч`}
-                              onClick={() => dispatch({ type: 'select', id: order.id })}
-                            >
-                              <span>{number === undefined ? `Заказ #${order.id}` : `Заказ №${number}`}</span>
-                              <strong>{score.rate.toLocaleString('ru-RU')} ₽/ч</strong>
-                            </button>
-                          )
-                        })}
-                      </section>
-                    )}
-                    {cards.map(({ order: o, number, recommended }) => {
-                      const score = estimate(o, s.settings)
+                    {cards.map(({ order: o, number, score, recommended }) => {
+                      const beneficial = beneficialIds.has(o.id)
                       return (
                         <article
                           key={o.id}
-                          className={`phone-feed-card ${score.tier} ${recommended ? 'recommended' : ''}`}
+                          className={`phone-feed-card ${score.tier}${beneficial ? ' phone-feed-card--beneficial' : ''}${recommended ? ' recommended' : ''}`}
                           data-order-id={o.id}
                           aria-label={`Заказ №${number}${recommended ? ' · рекомендован Димой' : ''}`}
                           title={`Оценка модели: ${score.rate} ₽/ч, после расходов ${Math.round(score.profit)} ₽`}
@@ -832,7 +817,7 @@ export function Phone({
                             onClick={() => dispatch({ type: 'select', id: o.id })}
                           >
                             <span className="phone-order-number">Заказ №{number}</span>
-                            <FeedOrder order={o} state={s} recommended={recommended} />
+                            <FeedOrder order={o} state={s} beneficial={beneficial} />
                             <span className="phone-more">
                               <DesignIcon name="more" />
                             </span>
@@ -842,10 +827,11 @@ export function Phone({
                               </p>
                             )}
                           </button>
-                          {s.modalReason === 'profitable' && s.modalId === o.id && (
+                          {beneficial && (
                             <span className="phone-visually-hidden" role="status">
-                              <strong>Дима рекомендует этот заказ</strong>. Взять или пропустить? Жду вашего
-                              решения.
+                              Выгодный заказ №{number}. Доходность {score.rate} рублей в час.
+                              {recommendation?.id === o.id &&
+                                ' Дима рекомендует этот заказ. Взять или пропустить?'}
                             </span>
                           )}
                         </article>
@@ -914,7 +900,7 @@ export function Phone({
                     [
                       { id: 'feed', name: 'Лента заказов', icon: 'feed' },
                       { id: 'income', name: 'Доходы', icon: 'income' },
-                      { id: 'priority', name: 'Приоритет', icon: 'priority' },
+                      { id: 'priority', name: 'Доходность', icon: 'priority' },
                       { id: 'payment', name: 'Оплата', icon: 'payment' },
                     ] as const
                   ).map((tab) => (

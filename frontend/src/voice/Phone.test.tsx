@@ -23,44 +23,7 @@ it('filters by pickup distance and labels pickup separately from trip length', (
   expect(card.getByLabelText('Подача 0,7 км')).toBeInTheDocument()
   expect(card.getByLabelText('Поездка 3,2 км')).toBeInTheDocument()
 })
-it('sorts the entire recorded feed by profitability while preserving voice command numbers', () => {
-  const fares = [300, 800, 550, 450, 970, 700, 400, 1]
-  const ids = fares.map((_, index) => String(index + 1))
-  const [scenario] = importVoiceScenarios({
-    'orders.csv': [
-      'order_id,created_ts,from_zone,to_zone,trip_distance_m,trip_duration_s,passenger_price',
-      ...fares.map((fare, index) => `${ids[index]},2025-12-01 09:00:00,1,2,1000,60,${fare}`),
-    ].join('\n'),
-    'feed_snapshots.csv':
-      'shift_id,driver_id,ts,driver_zone,order_ids,pickup_m\n' +
-      `1,2,2025-12-01 09:00:00,1,${ids.join(';')},${ids.map(() => '0').join(';')}`,
-    'smart_notifications.csv': 'shift_id,driver_id,order_id,sent_ts,price,pickup_m',
-  })
-  const state = phoneReducer(initialPhone(), { type: 'load-scenario', scenario })
-  const dispatch = vi.fn()
-  const { rerender } = render(<Phone state={state} dispatch={dispatch} />)
-  const best = within(screen.getByRole('region', { name: 'Выгодные заказы' }))
-  expect(best.getAllByRole('button').map((button) => button.querySelector('span')?.textContent)).toEqual([
-    'Заказ №5',
-    'Заказ №2',
-    'Заказ №6',
-    'Заказ №3',
-    'Заказ №4',
-  ])
-  expect(
-    screen
-      .getAllByRole('button', { name: /^Открыть заказ / })
-      .map((button) => button.getAttribute('aria-label')),
-  ).toEqual(['5', '2', '6', '3', '4', '7', '1', '8'].map((id) => `Открыть заказ ${id}`))
-  fireEvent.click(best.getByRole('button', { name: /^Открыть выгодный заказ 5,/ }))
-  expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: '5' })
-
-  const filtered = phoneReducer(state, { type: 'settings', settings: { minPrice: 950 } })
-  rerender(<Phone state={filtered} dispatch={dispatch} />)
-  expect(best.getAllByRole('button')).toHaveLength(1)
-  expect(screen.getAllByRole('button', { name: /^Открыть заказ / })).toHaveLength(8)
-})
-it('shows the recommended order first while preserving the numbers used by voice commands', () => {
+it('sorts the feed by income and preserves the numbers used by voice commands', () => {
   const initial = initialPhone()
   const [first, second] = initial.orders
   const state = phoneReducer(initial, { type: 'inject', kind: 'great' })
@@ -73,16 +36,68 @@ it('shows the recommended order first while preserving the numbers used by voice
   )
 
   rerender(<Phone state={state} dispatch={dispatch} voice={{ ...voice, speaking: true }} />)
-  const [recommended, firstCard, secondCard] = screen.getAllByRole('button', { name: /Открыть заказ / })
+  const [recommended, secondCard, firstCard] = screen.getAllByRole('button', { name: /Открыть заказ / })
   expect(recommended).toHaveAccessibleName(`Открыть заказ ${state.modalId}`)
   expect(recommended).toHaveTextContent('Заказ №3')
   expect(recommended).toHaveTextContent('Выгодно')
-  expect(firstCard).toHaveAccessibleName(`Открыть заказ ${second.id}`)
-  expect(firstCard).toHaveTextContent('Заказ №2')
-  expect(secondCard).toHaveAccessibleName(`Открыть заказ ${first.id}`)
-  expect(secondCard).toHaveTextContent('Заказ №1')
+  expect(firstCard).toHaveAccessibleName(`Открыть заказ ${first.id}`)
+  expect(firstCard).toHaveTextContent('Заказ №1')
+  expect(secondCard).toHaveAccessibleName(`Открыть заказ ${second.id}`)
+  expect(secondCard).toHaveTextContent('Заказ №2')
   fireEvent.click(recommended)
   expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: state.modalId })
+})
+it('opens the recorded feed sorted by income and marks only the top three profitable orders', () => {
+  const fares = [200, 800, 550, 450, 970]
+  const [scenario] = importVoiceScenarios({
+    'orders.csv': [
+      'order_id,created_ts,from_zone,to_zone,trip_distance_m,trip_duration_s,passenger_price',
+      ...fares.map((fare, index) => `${index + 1},2025-12-01 09:00:00,1,2,1000,60,${fare}`),
+    ].join('\n'),
+    'feed_snapshots.csv':
+      'shift_id,driver_id,ts,driver_zone,order_ids,pickup_m\n1,2,2025-12-01 09:00:00,1,1;2;3;4;5,0;0;0;0;0',
+    'smart_notifications.csv': 'shift_id,driver_id,order_id,sent_ts,price,pickup_m',
+  })
+  const state = phoneReducer(initialPhone(), { type: 'load-scenario', scenario })
+  const dispatch = vi.fn()
+  const { rerender } = render(<Phone state={state} dispatch={dispatch} />)
+  const orderIds = () => screen.getAllByRole('article').map((card) => card.getAttribute('data-order-id'))
+  const beneficialIds = () =>
+    screen
+      .getAllByRole('article')
+      .filter((card) => within(card).queryByText('Выгодно'))
+      .map((card) => card.getAttribute('data-order-id'))
+  const statusIds = () =>
+    screen
+      .getAllByRole('article')
+      .filter((card) => within(card).queryByRole('status'))
+      .map((card) => card.getAttribute('data-order-id'))
+  const highlightedIds = () =>
+    screen
+      .getAllByRole('article')
+      .filter((card) => card.classList.contains('phone-feed-card--beneficial'))
+      .map((card) => card.getAttribute('data-order-id'))
+
+  expect(screen.getByRole('button', { name: 'Доходность' })).toHaveAttribute('aria-current', 'page')
+  expect(orderIds()).toEqual(['5', '2', '3', '4', '1'])
+  expect(beneficialIds()).toEqual(['5', '2', '3'])
+  expect(highlightedIds()).toEqual(['5', '2', '3'])
+  expect(statusIds()).toEqual(['5', '2', '3'])
+  expect(within(screen.getByRole('article', { name: 'Заказ №5' })).getByRole('status')).toHaveTextContent(
+    /Доходность \d+ рублей в час/,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Лента заказов' }))
+  expect(dispatch).toHaveBeenLastCalledWith({ type: 'tab', tab: 'feed' })
+  rerender(<Phone state={phoneReducer(state, { type: 'tab', tab: 'feed' })} dispatch={dispatch} />)
+  expect(orderIds()).toEqual(['5', '2', '3', '4', '1'])
+  expect(beneficialIds()).toEqual(['5', '2', '3'])
+  expect(statusIds()).toEqual(['5', '2', '3'])
+
+  const filtered = phoneReducer(state, { type: 'settings', settings: { minPrice: 950 } })
+  rerender(<Phone state={filtered} dispatch={dispatch} />)
+  expect(beneficialIds()).toEqual(['5'])
+  expect(highlightedIds()).toEqual(['5'])
+  expect(statusIds()).toEqual(['5'])
 })
 it('switches between all four assistant states with working controls', () => {
   const state = initialPhone(),
@@ -255,7 +270,9 @@ it('keeps the recommended order bound while waiting and closes only the recommen
     'data-order-id',
     s.modalId,
   )
-  expect(screen.getByText('Выгодно')).toBeInTheDocument()
+  expect(
+    within(screen.getByRole('article', { name: /рекомендован Димой/ })).getByText('Выгодно'),
+  ).toBeInTheDocument()
   rerender(<Phone state={s} dispatch={dispatch} voice={{ ...voice, processing: true }} />)
   expect(screen.getByText('Проверяю заказы')).toBeInTheDocument()
   expect(screen.getByRole('article', { name: /рекомендован Димой/ })).toHaveAttribute(
