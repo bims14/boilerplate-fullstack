@@ -12,7 +12,6 @@ export function ScenarioUpload({
   const [selected, setSelected] = useState(0)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
-  const [rehearseSemifinal, setRehearseSemifinal] = useState(false)
   return (
     <section className="voice-scenario-upload">
       <button className="secondary" disabled={disabled || loading} onClick={() => input.current?.click()}>
@@ -48,7 +47,7 @@ export function ScenarioUpload({
             const texts = await Promise.all(
               files.map(async (file) => [file.name.toLowerCase(), await file.text()]),
             )
-            const parsed = importVoiceScenarios(Object.fromEntries(texts), rehearseSemifinal)
+            const parsed = importVoiceScenarios(Object.fromEntries(texts))
             setScenarios(parsed)
             setSelected(0)
             if (parsed.length === 1) onLoad(parsed[0])
@@ -63,15 +62,6 @@ export function ScenarioUpload({
         Выберите вместе orders.csv, feed_snapshots.csv, smart_notifications.csv и zone_distances.csv, если он
         есть в папке. Файлы обрабатываются в браузере.
       </p>
-      <label>
-        <input
-          type="checkbox"
-          checked={rehearseSemifinal}
-          disabled={disabled || loading}
-          onChange={(event) => setRehearseSemifinal(event.target.checked)}
-        />{' '}
-        Репетиция полуфинала · 10 минут без пауз
-      </label>
       {scenarios.length > 1 && (
         <>
           <label>

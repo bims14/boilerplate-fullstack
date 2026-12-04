@@ -27,7 +27,7 @@ it('runs the official files without pausing, jumping or filtering the recorded f
   state = phoneReducer(state, { type: 'toggle', startedAt: 12345 })
   expect(phoneReducer(state, { type: 'toggle' })).toBe(state)
   expect(phoneReducer(state, { type: 'next-market-frame' })).toBe(state)
-  for (let i = 0; i < 2; i++) state = phoneReducer(state, { type: 'tick', pauseScenario: true })
+  for (let i = 0; i < 2; i++) state = phoneReducer(state, { type: 'tick' })
   expect(state).toMatchObject({ time: 2, historyFrame: 1 })
   state = phoneReducer(state, { type: 'settings', settings: { minPrice: 1000 } })
   expect(visibleOrders(state)).toHaveLength(0)
@@ -180,7 +180,7 @@ it('replaces an expired recommendation with the next live candidate in the same 
   expect(s.logs.some((l) => l.details?.event === 'offer_revoked' && l.details.order_id === old)).toBe(true)
 })
 
-it('pauses imported replay while deciding, preserving the original order and expiry', () => {
+it('expires imported orders on CSV time even while speech requests a hold', () => {
   const scenario = imported()
   scenario.frames = [scenario.frames[0], { ...scenario.frames[0], at: 2, orders: [] }]
   let state = phoneReducer(initialPhone(), { type: 'load-scenario', scenario })
@@ -195,15 +195,13 @@ it('pauses imported replay while deciding, preserving the original order and exp
   expect(id).toBeTruthy()
   const expiry = state.orders.find((o) => o.id === id)!.expires
   expect(expiry).toBe(2)
-  for (let i = 0; i < 30; i++)
-    state = phoneReducer(state, { type: 'tick', pauseScenario: true, holdOffer: true })
-  expect(state.time).toBe(before)
-  expect(state.modalId).toBe(id)
-  expect(state.orders.find((o) => o.id === id)!.expires).toBe(expiry)
-  state = phoneReducer(state, { type: 'accept', id })
-  expect(state.activeId).toBe(id)
-  state = phoneReducer(state, { type: 'tick', pauseScenario: true })
+  state = phoneReducer(state, { type: 'tick', holdOffer: true })
   expect(state.time).toBe(before + 1)
+  expect(state.modalId).toBeUndefined()
+  expect(state.orders.find((o) => o.id === id)!.expires).toBe(expiry)
+  expect(state.orders.find((o) => o.id === id)!.status).toBe('expired')
+  const late = phoneReducer(state, { type: 'accept', id })
+  expect(late.activeId).toBeUndefined()
 })
 
 it('resumes replay after skipping and keeps normal expiry when no decision pause is requested', () => {
@@ -218,6 +216,6 @@ it('resumes replay after skipping and keeps normal expiry when no decision pause
   let live = phoneReducer(initialPhone(), { type: 'inject', kind: 'great' })
   live = phoneReducer(live, { type: 'toggle' })
   const time = live.time
-  live = phoneReducer(live, { type: 'tick', pauseScenario: true })
+  live = phoneReducer(live, { type: 'tick' })
   expect(live.time).toBe(time + 1)
 })

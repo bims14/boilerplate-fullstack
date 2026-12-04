@@ -61,17 +61,13 @@ function requireColumns(rows: Row[], columns: string[], name: string) {
   if (!rows.length || columns.some((c) => !(c in rows[0])))
     throw new Error(`В ${name} отсутствуют строки или обязательные колонки: ${columns.join(', ')}.`)
 }
-export function importVoiceScenarios(
-  files: Record<string, string>,
-  rehearseSemifinal = false,
-): VoiceScenario[] {
+export function importVoiceScenarios(files: Record<string, string>): VoiceScenario[] {
   for (const name of ['orders.csv', 'feed_snapshots.csv', 'smart_notifications.csv'])
     if (!(name in files)) throw new Error(`Выберите все три файла. Не найден ${name}.`)
   const orders = parseCSV(files['orders.csv']),
     feed = parseCSV(files['feed_snapshots.csv']),
     notifications = parseCSV(files['smart_notifications.csv'])
-  const semifinal =
-    rehearseSemifinal || 'zone_distances.csv' in files || (orders.length > 0 && !('cancel_ts' in orders[0]))
+  const semifinal = 'zone_distances.csv' in files || (orders.length > 0 && !('cancel_ts' in orders[0]))
   if (orders.length > 100_000 || feed.length > 10_000 || notifications.length > 10_000)
     throw new Error(
       'Для одного сценария используйте до 100 000 заказов, 10 000 снимков и 10 000 уведомлений.',

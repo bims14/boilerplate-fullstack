@@ -23,7 +23,7 @@ it('filters by pickup distance and labels pickup separately from trip length', (
   expect(card.getByLabelText('Подача 0,7 км')).toBeInTheDocument()
   expect(card.getByLabelText('Поездка 3,2 км')).toBeInTheDocument()
 })
-it('shows up to five profitable orders by hourly income without reordering the recorded feed', () => {
+it('sorts the entire recorded feed by profitability while preserving voice command numbers', () => {
   const fares = [300, 800, 550, 450, 970, 700, 400, 1]
   const ids = fares.map((_, index) => String(index + 1))
   const [scenario] = importVoiceScenarios({
@@ -51,7 +51,7 @@ it('shows up to five profitable orders by hourly income without reordering the r
     screen
       .getAllByRole('button', { name: /^Открыть заказ / })
       .map((button) => button.getAttribute('aria-label')),
-  ).toEqual(ids.map((id) => `Открыть заказ ${id}`))
+  ).toEqual(['5', '2', '6', '3', '4', '7', '1', '8'].map((id) => `Открыть заказ ${id}`))
   fireEvent.click(best.getByRole('button', { name: /^Открыть выгодный заказ 5,/ }))
   expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: '5' })
 
@@ -69,7 +69,7 @@ it('shows the recommended order first while preserving the numbers used by voice
   const { rerender } = render(<Phone state={initial} dispatch={dispatch} voice={voice} />)
 
   expect(screen.getAllByRole('button', { name: /Открыть заказ / })[0]).toHaveAccessibleName(
-    `Открыть заказ ${first.id}`,
+    `Открыть заказ ${second.id}`,
   )
 
   rerender(<Phone state={state} dispatch={dispatch} voice={{ ...voice, speaking: true }} />)
@@ -77,10 +77,10 @@ it('shows the recommended order first while preserving the numbers used by voice
   expect(recommended).toHaveAccessibleName(`Открыть заказ ${state.modalId}`)
   expect(recommended).toHaveTextContent('Заказ №3')
   expect(recommended).toHaveTextContent('Выгодно')
-  expect(firstCard).toHaveAccessibleName(`Открыть заказ ${first.id}`)
-  expect(firstCard).toHaveTextContent('Заказ №1')
-  expect(secondCard).toHaveAccessibleName(`Открыть заказ ${second.id}`)
-  expect(secondCard).toHaveTextContent('Заказ №2')
+  expect(firstCard).toHaveAccessibleName(`Открыть заказ ${second.id}`)
+  expect(firstCard).toHaveTextContent('Заказ №2')
+  expect(secondCard).toHaveAccessibleName(`Открыть заказ ${first.id}`)
+  expect(secondCard).toHaveTextContent('Заказ №1')
   fireEvent.click(recommended)
   expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: state.modalId })
 })

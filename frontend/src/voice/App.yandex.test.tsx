@@ -207,7 +207,7 @@ it('keeps nearby notifications silent through feed updates and expiry when the e
   vi.useRealTimers()
 })
 
-it('silently loads CSV replay and holds the recommended order until the driver decides', () => {
+it('silently loads CSV replay and expires the recommendation while the driver speaks', () => {
   vi.useFakeTimers()
   localStorage.setItem(
     'drivee.speech.v1',
@@ -226,14 +226,9 @@ it('silently loads CSV replay and holds the recommended order until the driver d
   yandex.inputSpeaking = true
   rerender(<VoiceTestPage />)
   for (let i = 0; i < 20; i++) act(() => vi.advanceTimersByTime(1000))
-  expect(clock.textContent).toBe(before)
-  expect(clock).toHaveTextContent('время сценария на паузе')
-  expect(screen.getByText('Дима рекомендует этот заказ')).toBeInTheDocument()
-  yandex.inputSpeaking = false
-  rerender(<VoiceTestPage />)
-  fireEvent.click(screen.getByRole('button', { name: /^Пропусти$/ }))
-  act(() => vi.advanceTimersByTime(1000))
   expect(clock.textContent).not.toBe(before)
+  expect(clock).not.toHaveTextContent('время сценария на паузе')
   expect(screen.queryByText('Дима рекомендует этот заказ')).not.toBeInTheDocument()
+  expect(yandex.speech.stop).toHaveBeenCalled()
   unmount()
 })

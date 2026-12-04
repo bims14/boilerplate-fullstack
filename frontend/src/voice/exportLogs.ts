@@ -67,7 +67,7 @@ export function serializeSemifinalLog(
   timeOrigin = performance.timeOrigin,
 ) {
   const { scenario, scenarioStartedAt: startedAt } = state
-  if (!scenario?.semifinal || startedAt === undefined) return undefined
+  if (!scenario || startedAt === undefined) return undefined
   const shiftStart = Date.parse(scenario.frames[0].timestamp.replace(' ', 'T') + 'Z')
   const events = state.contestSpeech ?? []
   const transcripts = new Map<string, string>()

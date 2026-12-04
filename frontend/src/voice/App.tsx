@@ -370,16 +370,6 @@ export function VoiceTestPage({
   useEffect(() => {
     recognitionFunctions.current.stop()
   }, [speechSettings.listeningMode, speechSettings.bargeIn])
-  const waitingScenarioDecision = Boolean(
-    state.scenario &&
-    current &&
-    state.modalId === current.id &&
-    (state.modalReason === 'profitable' ||
-      (state.modalReason === 'nearby' && canAnnounceOffer(speechSettings, state, current))) &&
-    speechSettings.enabled &&
-    speechSettings.voiceControl &&
-    (!yandexMode || yandex.status === 'listening'),
-  )
   const holdingVoiceOffer =
     (smartWindow && smartPhase !== 'listening') ||
     speech.speaking ||
@@ -390,33 +380,27 @@ export function VoiceTestPage({
     holdOffer.current = holdingVoiceOffer
   }, [holdingVoiceOffer])
   const semifinal = Boolean(state.scenario?.semifinal)
-  const scenarioClockPaused = Boolean(
-    state.scenario &&
-    !semifinal &&
-    state.modalId &&
-    state.modalUntil !== undefined &&
-    (waitingScenarioDecision || holdingVoiceOffer),
-  )
   useEffect(() => {
-    if (!state.running || semifinal) return
+    if (!state.running || state.scenario) return
     const timer = setInterval(
       () =>
         dispatch({
           type: 'tick',
           holdOffer: holdingVoiceOffer,
-          pauseScenario: scenarioClockPaused,
         }),
       1000,
     )
     return () => clearInterval(timer)
-  }, [state.running, semifinal, dispatch, holdingVoiceOffer, scenarioClockPaused])
+  }, [state.running, state.scenario, dispatch, holdingVoiceOffer])
   useEffect(() => {
-    if (!semifinal || !state.running || state.scenarioStartedAt === undefined) return
+    if (!state.scenario || !state.running || state.scenarioStartedAt === undefined) return
     const startedAt = state.scenarioStartedAt
-    let elapsed = 0
+    const duration = state.scenario.duration
+    // Catch up from the reducer clock if the tab was inactive.
+    let elapsed = currentState.current.time
     const timer = setInterval(() => {
       const target = Math.min(
-        600,
+        duration,
         Math.floor((performance.timeOrigin + performance.now() - startedAt) / 1000),
       )
       while (elapsed < target) {
@@ -425,7 +409,7 @@ export function VoiceTestPage({
       }
     }, 100)
     return () => clearInterval(timer)
-  }, [semifinal, state.running, state.scenarioStartedAt, dispatch])
+  }, [state.scenario, state.running, state.scenarioStartedAt, dispatch])
   // Cancel both playing and still-loading speech whenever the displayed offer changes.
   const displayedOffer = `${state.generation}:${settingsPage ? 'settings' : logsPage ? 'logs' : (state.modalId ?? 'none')}`
   useLayoutEffect(() => () => speechFunctions.current.stop(), [displayedOffer])
@@ -956,13 +940,7 @@ export function VoiceTestPage({
           <div className="voice-test-clock">
             <Clock3 size={15} />
             {Math.floor(state.time / 60)} мин {state.time % 60} с{' '}
-            <span>
-              {state.running
-                ? scenarioClockPaused
-                  ? 'Ждём решения · время сценария на паузе'
-                  : 'Поток идёт'
-                : 'На паузе'}
-            </span>
+            <span>{state.running ? 'Поток идёт' : 'На паузе'}</span>
           </div>
           <a href="#voice-settings" className="secondary">
             Настроить заказы и симуляцию

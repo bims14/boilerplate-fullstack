@@ -134,3 +134,123 @@ it('exports auditable speech and missing latency separately without calculating 
   })
   expect(data.metrics).not.toHaveProperty('points')
 })
+
+it('records and exports CSV speech logs for ordinary uploaded scenarios too', () => {
+  const [scenario] = importVoiceScenarios({
+    'orders.csv':
+      'order_id,created_ts,from_zone,to_zone,trip_distance_m,trip_duration_s,passenger_price,cancel_ts\n42,2025-12-01 09:00:00,1,2,2000,300,400,',
+    'feed_snapshots.csv':
+      'shift_id,driver_id,ts,driver_zone,order_ids,pickup_m\n1,2,2025-12-01 09:00:00,1,42,200',
+    'smart_notifications.csv': 'shift_id,driver_id,order_id,sent_ts,price,pickup_m',
+  })
+  expect(scenario.semifinal).toBe(false)
+  const origin = Date.parse('2026-12-04T10:00:00Z')
+  let state = phoneReducer(initialPhone(), { type: 'load-scenario', scenario })
+  state = phoneReducer(state, { type: 'toggle', startedAt: origin })
+  state = phoneReducer(state, {
+    type: 'diagnostic',
+    text: 'речь',
+    details: {
+      event: 'driver_speech',
+      item_id: 'u1',
+      transcript: 'Дима бери',
+      speech_end_perf_ms: 1000,
+      order_id: '42',
+    },
+  })
+  expect(state.contestSpeech).toHaveLength(1)
+  const csv = serializeSemifinalLog(state, origin)
+  expect(csv).toContain('ts,speaker,order_id,action,bid,text,real_ts')
+  expect(csv).toContain('Дима бери')
+})
+
+it('round-trips CSV quotes, commas, multiline Russian text, empty order references and millisecond timing', () => {
+  const [scenario] = importVoiceScenarios({
+    'orders.csv':
+      'order_id,created_ts,from_zone,to_zone,trip_distance_m,trip_duration_s,passenger_price\n42,2025-12-01 09:00:00,1,2,2000,300,400',
+    'feed_snapshots.csv':
+      'shift_id,driver_id,ts,driver_zone,order_ids,pickup_m\n1,2,2025-12-01 09:00:00,1,42,200',
+    'smart_notifications.csv': 'shift_id,driver_id,order_id,sent_ts,price,pickup_m',
+  })
+  const origin = Date.parse('2026-12-04T10:00:00Z')
+  const events = [
+    {
+      event: 'driver_speech',
+      item_id: 'command',
+      transcript: 'Дима, скажи "доход"\nза сегодня',
+      speech_end_perf_ms: 1000,
+    },
+    {
+      event: 'speech_started',
+      utterance_id: 'reply',
+      item_id: 'command',
+      requested_text: 'Неверный сценарий',
+      playback_start_perf_ms: 1350,
+    },
+    {
+      event: 'speech_transcript',
+      utterance_id: 'reply',
+      generated_text: 'Доход — 450 рублей, без комиссии.',
+    },
+    { event: 'speech_finished', utterance_id: 'reply' },
+    { event: 'speech_started', utterance_id: 'reply', playback_start_perf_ms: 1350 },
+  ]
+  let state = phoneReducer(initialPhone(), { type: 'load-scenario', scenario })
+  state = phoneReducer(state, { type: 'toggle', startedAt: origin })
+  for (const details of events) state = phoneReducer(state, { type: 'diagnostic', text: 'audit', details })
+  const csv = serializeSemifinalLog(state, origin)!
+  const rows = parseCSV(csv)
+  expect(rows).toHaveLength(2)
+  expect(Object.keys(rows[0])).toEqual(['ts', 'speaker', 'order_id', 'action', 'bid', 'text', 'real_ts'])
+  expect(rows[0]).toMatchObject({
+    speaker: 'driver',
+    order_id: '',
+    bid: '',
+    text: 'Дима, скажи "доход"\nза сегодня',
+  })
+  expect(rows[1]).toMatchObject({
+    speaker: 'assistant',
+    action: 'info',
+    order_id: '',
+    text: 'Доход — 450 рублей, без комиссии.',
+  })
+  expect(Date.parse(rows[1].real_ts.replace(' ', 'T')) - Date.parse(rows[0].real_ts.replace(' ', 'T'))).toBe(
+    350,
+  )
+  expect(csv).toContain('""доход""')
+})
+
+it('leaves unmeasured endpoints and interrupted speech empty rather than inventing evidence', () => {
+  const [scenario] = importVoiceScenarios({
+    'orders.csv':
+      'order_id,created_ts,from_zone,to_zone,trip_distance_m,trip_duration_s,passenger_price\n42,2025-12-01 09:00:00,1,2,2000,300,400',
+    'feed_snapshots.csv':
+      'shift_id,driver_id,ts,driver_zone,order_ids,pickup_m\n1,2,2025-12-01 09:00:00,1,42,200',
+    'smart_notifications.csv': 'shift_id,driver_id,order_id,sent_ts,price,pickup_m',
+  })
+  const origin = Date.parse('2026-12-04T10:00:00Z')
+  let state = phoneReducer(initialPhone(), { type: 'load-scenario', scenario })
+  state = phoneReducer(state, { type: 'toggle', startedAt: origin })
+  for (const details of [
+    { event: 'driver_speech', item_id: 'missing', transcript: 'Дима бери', order_id: '42' },
+    {
+      event: 'recommend',
+      utterance_id: 'interrupted',
+      order_id: '42',
+      requested_text: 'Полный текст не был произнесён.',
+      playback_start_perf_ms: 1500,
+    },
+    {
+      event: 'speech_transcript',
+      utterance_id: 'interrupted',
+      generated_text: 'Полный текст не был произнесён.',
+    },
+    { event: 'speech_interrupted', utterance_id: 'interrupted' },
+    { event: 'speech_requested', utterance_id: 'never-started', requested_text: 'Не было звука' },
+  ])
+    state = phoneReducer(state, { type: 'diagnostic', text: 'audit', details })
+  const rows = parseCSV(serializeSemifinalLog(state, origin)!)
+  expect(rows).toHaveLength(2)
+  expect(rows[0].real_ts).toBe('')
+  expect(rows[1]).toMatchObject({ action: 'recommend', order_id: '42', text: '' })
+})

@@ -539,7 +539,7 @@ export type PhoneAction =
   | { type: 'toggle'; startedAt?: number }
   | { type: 'source'; historical: boolean }
   | { type: 'next-market-frame' }
-  | { type: 'tick'; holdOffer?: boolean; pauseScenario?: boolean }
+  | { type: 'tick'; holdOffer?: boolean }
   | { type: 'inject'; kind: 'next' | 'great' | 'nearby' }
   | { type: 'select'; id: string }
   | { type: 'close'; id?: string; generation?: number; automatic?: boolean }
@@ -662,19 +662,6 @@ function finish(s: PhoneState) {
   log(s, 'action', `Заказ #${o.id} завершён · +${o.price} ₽`, o.id)
 }
 export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
-  // Interactive CSV replay pauses its clock, rather than extending an expired
-  // order lease or applying a spoken decision to a different snapshot.
-  if (
-    a.type === 'tick' &&
-    a.pauseScenario &&
-    state.scenario &&
-    !state.scenario.semifinal &&
-    state.modalUntil !== undefined &&
-    !state.activeId &&
-    state.orders.some((o) => o.id === state.modalId && o.status === 'feed' && o.expires > state.time)
-  )
-    return state
-
   if (a.type === 'load-scenario' || (a.type === 'reset' && state.scenario)) {
     const scenario = a.type === 'load-scenario' ? a.scenario : state.scenario!
     const earlyRestart = a.type === 'reset' && scenario.semifinal && state.running
@@ -764,7 +751,7 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
   if (a.type === 'diagnostic') {
     log(s, 'diagnostic', a.text, undefined, a.details)
     if (
-      s.scenario?.semifinal &&
+      s.scenario &&
       s.scenarioStartedAt !== undefined &&
       (a.details?.generation === undefined || a.details.generation === s.generation)
     ) {
@@ -797,7 +784,7 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
   if (a.type === 'bid-result') resolveBid(s, a)
   if (a.type === 'toggle') {
     s.running = !s.running
-    if (s.scenario?.semifinal) s.scenarioStartedAt = a.startedAt ?? Date.now()
+    if (s.scenario && s.running) s.scenarioStartedAt = (a.startedAt ?? Date.now()) - s.time * 1000
   }
   if (a.type === 'tab') s.tab = a.tab
   if (a.type === 'inject' && s.historyFrame === undefined) add(s, a.kind)
@@ -850,7 +837,7 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
     }
   }
   if (a.type === 'tick') {
-    if (a.holdOffer && !s.scenario?.semifinal && s.modalUntil !== undefined && s.modalReason !== 'profitable')
+    if (a.holdOffer && !s.scenario && s.modalUntil !== undefined && s.modalReason !== 'profitable')
       s.modalUntil++
     s.time++
     for (const o of s.orders) if (o.status === 'feed' && o.expires <= s.time) o.status = 'expired'

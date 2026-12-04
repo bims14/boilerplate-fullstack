@@ -584,7 +584,16 @@ export function Phone({
   // Keep the numbers used by voice commands when moving the recommendation to the top.
   const cards = (recorded ?? sorted)
     .map((order, index) => ({ order, number: index + 1, recommended: order.id === highlightedId }))
-    .sort((a, b) => (recorded ? 0 : Number(b.recommended) - Number(a.recommended)))
+    .sort((a, b) => {
+      const left = estimate(a.order, s.settings),
+        right = estimate(b.order, s.settings)
+      return (
+        Number(right.tier !== 'ordinary') - Number(left.tier !== 'ordinary') ||
+        right.rate - left.rate ||
+        a.order.pickupKm - b.order.pickupKm ||
+        a.number - b.number
+      )
+    })
   const bestOrders = feed
     .map((order) => ({ order, score: estimate(order, s.settings) }))
     .filter(({ score }) => score.tier !== 'ordinary')
