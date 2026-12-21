@@ -486,3 +486,27 @@ it('rejects duplicate, stale-revision and expired voice API decisions', () => {
   const otherOffer = { ...state, modalId: state.orders[0].id }
   expect(phoneReducer(otherOffer, command)).toBe(otherOffer)
 })
+
+it('keeps trip transitions under driver control even after timers expire', () => {
+  const initial = initialPhone()
+  const id = initial.orders[0].id
+  const accepted = phoneReducer(initial, { type: 'accept', id })
+  const expired = { ...accepted, running: true, time: accepted.until }
+  const pickup = phoneReducer(expired, { type: 'tick' })
+  expect(pickup.phase).toBe('pickup')
+  expect(pickup.rides).toBe(0)
+  expect(phoneReducer(pickup, { type: 'start-trip', id }).phase).toBe('pickup')
+  expect(phoneReducer(pickup, { type: 'arrive', id: 'stale-order' }).phase).toBe('pickup')
+  const waiting = phoneReducer(pickup, { type: 'arrive', id })
+  expect(waiting.phase).toBe('waiting')
+  expect(waiting.until - waiting.time).toBe(300)
+  const ride = phoneReducer(waiting, { type: 'start-trip', id })
+  expect(ride.phase).toBe('trip')
+  const elapsed = phoneReducer({ ...ride, time: ride.until }, { type: 'tick' })
+  expect(elapsed.phase).toBe('trip')
+  expect(elapsed.activeId).toBe(id)
+  expect(elapsed.rides).toBe(0)
+  const done = phoneReducer(elapsed, { type: 'complete' })
+  expect(done.rides).toBe(1)
+  expect(phoneReducer(done, { type: 'complete' }).rides).toBe(1)
+})

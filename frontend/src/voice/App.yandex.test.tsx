@@ -2,6 +2,23 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { VoiceTestPage } from './App'
 import { speechDefaults } from './speech'
+
+function renderOnlinePage(ui: Parameters<typeof render>[0]) {
+  const result = render(ui)
+  const goOnline = () => {
+    const button = screen.queryByRole('button', { name: 'Выйти на линию' })
+    if (button) fireEvent.click(button)
+  }
+  goOnline()
+  return {
+    ...result,
+    rerender(next: Parameters<typeof render>[0]) {
+      result.rerender(next)
+      goOnline()
+    },
+  }
+}
+
 import { importVoiceScenarios, type VoiceScenario } from './importScenario'
 
 const yandex = vi.hoisted(() => ({
@@ -97,7 +114,7 @@ it('connects and disconnects Yandex from the phone and reflects provider readine
       wakeWordEnabled: false,
     }),
   )
-  const { rerender } = render(<VoiceTestPage />)
+  const { rerender } = renderOnlinePage(<VoiceTestPage />)
   const phone = within(screen.getByRole('region', { name: 'Эмулятор телефона' }))
   expect(phone.getByRole('button', { name: 'Подключить Яндекс' })).not.toHaveClass('engaged')
   fireEvent.click(phone.getByRole('button', { name: 'Дима: голосовое управление лентой' }))
@@ -132,7 +149,7 @@ it.each(['Заказ рядом', 'Очень выгодный заказ'])(
       JSON.stringify({ ...speechDefaults, engine: 'yandex', enabled: true }),
     )
     yandex.status = 'listening'
-    const { rerender } = render(<VoiceTestPage />)
+    const { rerender } = renderOnlinePage(<VoiceTestPage />)
     fireEvent.click(screen.getByRole('button', { name: button }))
     if (button === 'Заказ рядом') expect(screen.getByRole('dialog')).toBeInTheDocument()
     else {
@@ -170,7 +187,7 @@ it('maps live Yandex speech and STT to the listening and evaluating designs', ()
     JSON.stringify({ ...speechDefaults, engine: 'yandex', enabled: true }),
   )
   yandex.status = 'listening'
-  const { rerender } = render(<VoiceTestPage />)
+  const { rerender } = renderOnlinePage(<VoiceTestPage />)
   const phone = within(screen.getByRole('region', { name: 'Эмулятор телефона' }))
   expect(phone.getByText('Слушаю')).toBeInTheDocument()
   yandex.processing = true
@@ -192,7 +209,7 @@ it('keeps nearby notifications silent through feed updates and expiry when the e
   )
   localStorage.setItem('drivee.pricing.v1', JSON.stringify({ costPerKm: 1000, commission: 0.1 }))
   yandex.status = 'listening'
-  const { rerender, unmount } = render(<VoiceTestPage />)
+  const { rerender, unmount } = renderOnlinePage(<VoiceTestPage />)
   fireEvent.click(screen.getByRole('button', { name: 'Заказ рядом' }))
   expect(screen.getByRole('dialog')).toBeInTheDocument()
   for (let i = 0; i < 3; i++) {
@@ -218,7 +235,7 @@ it('silently loads CSV replay and expires the recommendation while the driver sp
     JSON.stringify({ ...speechDefaults, engine: 'yandex', enabled: true }),
   )
   yandex.status = 'listening'
-  const { rerender, unmount } = render(<VoiceTestPage />)
+  const { rerender, unmount } = renderOnlinePage(<VoiceTestPage />)
   fireEvent.click(screen.getByRole('button', { name: 'Загрузить короткий сценарий' }))
   expect(yandex.speech.speak).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Запустить поток' }))
@@ -245,7 +262,7 @@ it.each([50, 950])('voices an incoming CSV popup only when its %s ruble fare is 
   )
   localStorage.setItem('drivee.pricing.v1', JSON.stringify({ costPerKm: 100, commission: 0.1 }))
   yandex.status = 'listening'
-  const { unmount } = render(<VoiceTestPage />)
+  const { unmount } = renderOnlinePage(<VoiceTestPage />)
   const scenario = shortScenario()
   scenario.orders[0].price = price
   scenario.frames[0].orders[0].price = price

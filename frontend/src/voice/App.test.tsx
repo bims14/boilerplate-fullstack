@@ -2,6 +2,23 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { VoiceTestPage } from './App'
 import { speechDefaults } from './speech'
+
+function renderOnlinePage(ui: Parameters<typeof render>[0]) {
+  const result = render(ui)
+  const goOnline = () => {
+    const button = screen.queryByRole('button', { name: 'Выйти на линию' })
+    if (button) fireEvent.click(button)
+  }
+  goOnline()
+  return {
+    ...result,
+    rerender(next: Parameters<typeof render>[0]) {
+      result.rerender(next)
+      goOnline()
+    },
+  }
+}
+
 import type { DuplexVoiceProps } from './DuplexVoice'
 const duplex = vi.hoisted(() => ({ props: undefined as DuplexVoiceProps | undefined }))
 vi.mock('./DuplexVoice', () => ({
@@ -73,7 +90,7 @@ it('selects Yandex without opening the microphone and preserves RouterAI setting
       model: 'x-ai/grok-voice-tts-1.0',
     }),
   )
-  const { rerender } = render(<VoiceTestPage settingsPage />)
+  const { rerender } = renderOnlinePage(<VoiceTestPage settingsPage />)
   fireEvent.change(screen.getByRole('combobox', { name: 'Голосовой движок' }), {
     target: { value: 'yandex' },
   })
@@ -93,7 +110,7 @@ it('keeps filters and orders when navigating between testing and unified setting
     'drivee.speech.v1',
     JSON.stringify({ ...speechDefaults, engine: 'routerai', enabled: true, provider: 'browser' }),
   )
-  const { rerender } = render(<VoiceTestPage />)
+  const { rerender } = renderOnlinePage(<VoiceTestPage />)
   expect(screen.queryByLabelText('Минимальная цена заказа, ₽')).not.toBeInTheDocument()
   const input = screen.getByRole('textbox', { name: 'Команда для телефона' })
   fireEvent.change(input, { target: { value: 'принимай Заказы от 700 руб' } })
@@ -126,7 +143,7 @@ it('listens to nearby smart offers only in automatic mode, not manually opened c
       bargeIn: false,
     }),
   )
-  const { unmount } = render(<VoiceTestPage />)
+  const { unmount } = renderOnlinePage(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(500))
   expect(recognition.callback).toBeUndefined()
   fireEvent.click(screen.getByRole('button', { name: 'Открыть заказ 1-1001' }))
@@ -150,7 +167,7 @@ it('keeps a single recommendation in the feed while several profitable orders ar
     'drivee.speech.v1',
     JSON.stringify({ ...speechDefaults, engine: 'routerai', enabled: true, provider: 'browser' }),
   )
-  render(<VoiceTestPage />)
+  renderOnlinePage(<VoiceTestPage />)
   const add = screen.getByRole('button', { name: 'Очень выгодный заказ' })
   fireEvent.click(add)
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -185,7 +202,7 @@ it('keeps an unprofitable nearby popup silent while listening for a decision', (
       bargeIn: false,
     }),
   )
-  const { unmount } = render(<VoiceTestPage />)
+  const { unmount } = renderOnlinePage(<VoiceTestPage />)
   fireEvent.click(screen.getByRole('button', { name: 'Заказ рядом' }))
   act(() => vi.advanceTimersByTime(1000))
   expect(voice.speak).not.toHaveBeenCalled()
@@ -205,7 +222,7 @@ it('saves speech speed and uses it for the preview', () => {
     'drivee.speech.v1',
     JSON.stringify({ ...speechDefaults, engine: 'routerai', rate: 1.25, provider: 'browser' }),
   )
-  render(<VoiceTestPage settingsPage />)
+  renderOnlinePage(<VoiceTestPage settingsPage />)
   const speed = screen.getByRole('combobox', { name: 'Скорость озвучки' })
   expect(speed).toHaveValue('1.25')
   fireEvent.change(speed, { target: { value: '1.75' } })
@@ -227,7 +244,7 @@ it('persists interruption settings and applies a bound duplex API decision', () 
       bargeIn: true,
     }),
   )
-  const { unmount, rerender } = render(<VoiceTestPage settingsPage />)
+  const { unmount, rerender } = renderOnlinePage(<VoiceTestPage settingsPage />)
   const short = screen.getByRole('switch', { name: 'Короткое объявление' })
   expect(short).toBeChecked()
   fireEvent.click(short)
@@ -262,7 +279,7 @@ it('simulates a passenger accepting a voice bid while the order stream is paused
       bargeIn: true,
     }),
   )
-  const { unmount } = render(<VoiceTestPage />)
+  const { unmount } = renderOnlinePage(<VoiceTestPage />)
   fireEvent.click(screen.getByRole('button', { name: 'Заказ рядом' }))
   act(() => vi.advanceTimersByTime(1))
   act(() =>
@@ -278,7 +295,11 @@ it('simulates a passenger accepting a voice bid while the order stream is paused
   act(() => vi.advanceTimersByTime(3000))
   expect(screen.queryByText('Пассажир рассматривает цену')).not.toBeInTheDocument()
   expect(screen.getByText('Пассажир согласовал 280 ₽ вместо 250 ₽')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Я на месте' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Начать поездку' }))
   fireEvent.click(screen.getByRole('button', { name: 'Завершить поездку' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Завершить' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Пропустить' }))
   const phone = within(screen.getByRole('region', { name: 'Эмулятор телефона' }))
   fireEvent.click(phone.getByRole('button', { name: 'Доходы' }))
   expect(phone.getByRole('heading', { name: 'Доход за смену' })).toBeInTheDocument()
@@ -290,7 +311,7 @@ it('simulates a passenger accepting a voice bid while the order stream is paused
 it('shows rejection and allows a new textual bid with a fresh passenger response', () => {
   vi.useFakeTimers()
   const random = vi.spyOn(Math, 'random').mockReturnValue(0.99)
-  const { unmount } = render(<VoiceTestPage />)
+  const { unmount } = renderOnlinePage(<VoiceTestPage />)
   const input = screen.getByRole('textbox', { name: 'Команда для телефона' })
   fireEvent.change(input, { target: { value: 'ставь 300' } })
   fireEvent.submit(input.closest('form')!)
@@ -309,7 +330,7 @@ it('shows rejection and allows a new textual bid with a fresh passenger response
 it('keeps the sampled passenger delay when settings change and leaves the dialog open during bidding', () => {
   vi.useFakeTimers()
   vi.spyOn(Math, 'random').mockReturnValue(0.5)
-  const { unmount, rerender } = render(<VoiceTestPage settingsPage />)
+  const { unmount, rerender } = renderOnlinePage(<VoiceTestPage settingsPage />)
   fireEvent.change(screen.getByLabelText('Ответ пассажира: минимум, с'), { target: { value: '4' } })
   fireEvent.change(screen.getByLabelText('Ответ пассажира: максимум, с'), { target: { value: '6' } })
   rerender(<VoiceTestPage />)
@@ -333,7 +354,7 @@ it('keeps the sampled passenger delay when settings change and leaves the dialog
   unmount()
 })
 it('targets the explicit feed number instead of a different selected order and rejects missing numbers', () => {
-  const { unmount } = render(<VoiceTestPage />)
+  const { unmount } = renderOnlinePage(<VoiceTestPage />)
   fireEvent.click(screen.getByRole('button', { name: 'Открыть заказ 1-1002' }))
   const input = screen.getByRole('textbox', { name: 'Команда для телефона' })
   fireEvent.change(input, { target: { value: 'выбери девятый заказ' } })
@@ -360,7 +381,7 @@ it('activates feed commands with the code word and selects or bids on the first 
       echoCancellation: false,
     }),
   )
-  const { unmount } = render(<VoiceTestPage />)
+  const { unmount } = renderOnlinePage(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(1))
   act(() => recognition.callback?.('выбери первый заказ'))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -386,7 +407,7 @@ it('starts a follow-up window after selecting an order without waiting ten secon
       echoCancellation: false,
     }),
   )
-  const { unmount } = render(<VoiceTestPage />)
+  const { unmount } = renderOnlinePage(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(1))
   act(() => recognition.callback?.('дима'))
   expect(screen.getAllByText('Жду команду · 5 с')[0]).toBeInTheDocument()
@@ -405,7 +426,7 @@ it.each(['возьми первый заказ', 'прими первый зак
   'executes %s from the feed after waking Dima, without opening a card first',
   (command) => {
     vi.useFakeTimers()
-    const { unmount } = render(<VoiceTestPage />)
+    const { unmount } = renderOnlinePage(<VoiceTestPage />)
     const phone = within(screen.getByRole('region', { name: 'Эмулятор телефона' }))
     const enable = phone.getByRole('button', { name: 'Дима: голосовое управление лентой' })
     expect(enable).toHaveAttribute('aria-pressed', 'false')
@@ -422,7 +443,7 @@ it.each(['возьми первый заказ', 'прими первый зак
       expect(phone.getByRole('heading', { name: 'Заказ #1-1001' })).toBeInTheDocument()
     } else {
       expect(phone.getByText('Заказ #1-1001 · 250 ₽')).toBeInTheDocument()
-      expect(phone.getByRole('button', { name: 'Завершить поездку' })).toBeInTheDocument()
+      expect(phone.getByRole('button', { name: 'Я на месте' })).toBeInTheDocument()
     }
     unmount()
   },
@@ -441,7 +462,7 @@ it('wakes on Dima and accepts a transcript with the increase verb missing', () =
       echoCancellation: false,
     }),
   )
-  const { unmount, rerender } = render(<VoiceTestPage />)
+  const { unmount, rerender } = renderOnlinePage(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(1))
   act(() => recognition.callback?.('дима'))
   expect(screen.getAllByText('Жду команду · 5 с')[0]).toBeInTheDocument()
@@ -465,7 +486,7 @@ it('downloads the current diagnostic journal as JSON', () => {
     },
   )
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-  const { unmount } = render(<VoiceTestPage logsPage />)
+  const { unmount } = renderOnlinePage(<VoiceTestPage logsPage />)
   fireEvent.click(screen.getByRole('button', { name: 'Скачать логи (JSON)' }))
   expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob))
   expect(click).toHaveBeenCalledOnce()
@@ -477,7 +498,7 @@ it('downloads the current diagnostic journal as JSON', () => {
 })
 
 it('separates settings, diagnostics and test controls while preserving the session', () => {
-  const { rerender } = render(<VoiceTestPage />)
+  const { rerender } = renderOnlinePage(<VoiceTestPage />)
   expect(screen.getByRole('textbox', { name: 'Команда для телефона' })).toBeInTheDocument()
   expect(screen.queryByRole('log')).not.toBeInTheDocument()
   expect(screen.queryByRole('combobox', { name: 'Скорость озвучки' })).not.toBeInTheDocument()
@@ -512,7 +533,7 @@ it('assembles a fragmented voice increase without reporting incomplete words as 
       echoCancellation: false,
     }),
   )
-  const { unmount, rerender } = render(<VoiceTestPage />)
+  const { unmount, rerender } = renderOnlinePage(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(1))
   act(() => recognition.callback?.('Дима Повысь'))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -544,7 +565,7 @@ it.each(['Дима Повысь первый заказ на 50 руб', 'Дим
         echoCancellation: false,
       }),
     )
-    const { unmount } = render(<VoiceTestPage />)
+    const { unmount } = renderOnlinePage(<VoiceTestPage />)
     act(() => vi.advanceTimersByTime(1))
     act(() => recognition.callback?.(transcript))
     expect(screen.getByRole('heading', { name: /Заказ #/ })).toHaveTextContent(
@@ -561,7 +582,7 @@ it('persists each TTS model and restores it for the preview', () => {
     'microsoft/mai-voice-2.1-flash',
     'x-ai/grok-voice-tts-1.0',
   ]
-  const { unmount } = render(<VoiceTestPage settingsPage />)
+  const { unmount } = renderOnlinePage(<VoiceTestPage settingsPage />)
   const select = screen.getByRole('combobox', { name: 'Модель Text to Speech' })
   for (const model of models) {
     fireEvent.change(select, { target: { value: model } })
@@ -570,7 +591,7 @@ it('persists each TTS model and restores it for the preview', () => {
     expect(voice.speak.mock.calls.at(-1)?.[1]).toMatchObject({ model })
   }
   unmount()
-  render(<VoiceTestPage settingsPage />)
+  renderOnlinePage(<VoiceTestPage settingsPage />)
   expect(screen.getByRole('combobox', { name: 'Модель Text to Speech' })).toHaveValue(models[2])
 })
 
@@ -586,7 +607,7 @@ it('speaks the feed command result immediately while the follow-up window remain
       wakeWordEnabled: true,
     }),
   )
-  render(<VoiceTestPage />)
+  renderOnlinePage(<VoiceTestPage />)
   act(() => vi.advanceTimersByTime(1))
   voice.speak.mockClear()
   act(() => recognition.callback?.('Дима сколько заработал'))
@@ -602,7 +623,7 @@ it.each([
 ] as const)('executes the logged text against the intended order: %s', (text, orderId, price) => {
   const fetcher = vi.fn()
   vi.stubGlobal('fetch', fetcher)
-  render(<VoiceTestPage />)
+  renderOnlinePage(<VoiceTestPage />)
   const input = screen.getByRole('textbox', { name: 'Команда для телефона' })
   fireEvent.change(input, { target: { value: text } })
   fireEvent.submit(input.closest('form')!)
@@ -615,7 +636,7 @@ it.each([
 
 it('starts a command from the Speak button without a wake word, and cancels back to idle', () => {
   vi.useFakeTimers()
-  render(<VoiceTestPage />)
+  renderOnlinePage(<VoiceTestPage />)
   const phone = within(screen.getByRole('region', { name: 'Эмулятор телефона' }))
   fireEvent.click(phone.getByRole('button', { name: 'Дима: голосовое управление лентой' }))
   act(() => vi.advanceTimersByTime(1))
@@ -630,7 +651,7 @@ it('starts a command from the Speak button without a wake word, and cancels back
 
 it('displays dictated driver rules on the left and applies them to the feed', () => {
   vi.useFakeTimers()
-  render(<VoiceTestPage />)
+  renderOnlinePage(<VoiceTestPage />)
   const rules = within(screen.getByRole('region', { name: 'Правила водителя' }))
   expect(rules.getAllByText('Без ограничения')).toHaveLength(2)
   fireEvent.click(screen.getByRole('button', { name: 'Дима: голосовое управление лентой' }))
@@ -652,4 +673,26 @@ it('displays dictated driver rules on the left and applies them to the feed', ()
   say('Дима, сбрось правила')
   expect(rules.getAllByText('Без ограничения')).toHaveLength(2)
   expect(screen.getAllByRole('button', { name: /Открыть заказ / })).toHaveLength(2)
+})
+
+it('starts offline and reveals the order feed only after the driver goes online', () => {
+  render(<VoiceTestPage />)
+  const phone = within(screen.getByRole('region', { name: 'Эмулятор телефона' }))
+  expect(phone.getByRole('heading', { name: 'Вы не на линии' })).toBeInTheDocument()
+  expect(phone.queryByRole('article')).not.toBeInTheDocument()
+  expect(phone.queryByRole('button', { name: 'Приоритет заказов' })).not.toBeInTheDocument()
+  expect(phone.getByRole('button', { name: 'Voice Assistant' })).toBeDisabled()
+  expect(phone.getByRole('button', { name: 'Дима: голосовое управление лентой' })).toBeDisabled()
+  fireEvent.click(phone.getByRole('button', { name: 'Меню приложения' }))
+  expect(phone.getByRole('dialog', { name: 'Меню приложения' })).toBeInTheDocument()
+  fireEvent.keyDown(phone.getByRole('dialog'), { key: 'Escape' })
+  fireEvent.click(phone.getByRole('button', { name: 'Доходы' }))
+  expect(phone.getByRole('heading', { name: 'Доход за смену' })).toBeInTheDocument()
+  fireEvent.click(phone.getByRole('button', { name: 'Лента заказов' }))
+  expect(phone.getByRole('heading', { name: 'Вы не на линии' })).toBeInTheDocument()
+  fireEvent.click(phone.getByRole('button', { name: 'Выйти на линию' }))
+  expect(phone.queryByRole('heading', { name: 'Вы не на линии' })).not.toBeInTheDocument()
+  expect(phone.getAllByRole('article').length).toBeGreaterThan(0)
+  fireEvent.click(screen.getByRole('button', { name: 'Начать заново' }))
+  expect(phone.getByRole('heading', { name: 'Вы не на линии' })).toBeInTheDocument()
 })

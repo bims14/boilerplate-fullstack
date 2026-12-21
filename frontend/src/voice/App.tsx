@@ -76,6 +76,7 @@ export function VoiceTestPage({
     [text, setText] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
+  const [driverOnline, setDriverOnline] = useState(false)
   const [backupLog, setBackupLog] = useState(loadSemifinalLog)
   const [backupLogTestOnly, setBackupLogTestOnly] = useState(loadSemifinalLogTestOnly)
   const { scenario, scenarioStartedAt, contestSpeech } = state
@@ -95,6 +96,8 @@ export function VoiceTestPage({
     }
   }, [semifinalCsv])
   const dispatch = useCallback((action: PhoneAction) => {
+    if (action.type === 'reset') setDriverOnline(false)
+    if (action.type === 'toggle') setDriverOnline(true)
     if (action.type === 'bid' || (action.type === 'command' && action.intent.kind === 'bid'))
       reduce({ ...action, bidDelayRoll: Math.random() })
     else reduce(action)
@@ -112,7 +115,12 @@ export function VoiceTestPage({
   const routerSpeech = useSpeech((text, details) => dispatch({ type: 'diagnostic', text, details }))
   const yandex = useYandexVoice({
     enabled:
-      yandexMode && speechSettings.enabled && speechSettings.voiceControl && !settingsPage && !logsPage,
+      driverOnline &&
+      yandexMode &&
+      speechSettings.enabled &&
+      speechSettings.voiceControl &&
+      !settingsPage &&
+      !logsPage,
     context: JSON.stringify(yandexVoiceContext(state)),
     getBinding: () => captureYandexBinding(currentState.current),
     onCommand: (text, binding, signal) =>
@@ -220,6 +228,7 @@ export function VoiceTestPage({
     committedGeneration.current = state.generation
   }, [state.generation])
   const smartWindow =
+    driverOnline &&
     !yandexMode &&
     !settingsPage &&
     !logsPage &&
@@ -422,6 +431,7 @@ export function VoiceTestPage({
   const displayedOffer = `${state.generation}:${settingsPage ? 'settings' : logsPage ? 'logs' : (state.modalId ?? 'none')}`
   useLayoutEffect(() => () => speechFunctions.current.stop(), [displayedOffer])
   const wakeEnabled =
+    driverOnline &&
     !yandexMode &&
     speechSettings.enabled &&
     speechSettings.voiceControl &&
@@ -523,6 +533,7 @@ export function VoiceTestPage({
       speechFunctions.current.stop()
     }
     if (
+      !driverOnline ||
       settingsPage ||
       logsPage ||
       !speechSettings.enabled ||
@@ -628,6 +639,7 @@ export function VoiceTestPage({
     }
   }, [
     state,
+    driverOnline,
     offerPlayback,
     requestedPlayback,
     speechSettings,
@@ -962,6 +974,8 @@ export function VoiceTestPage({
         </aside>
         <section className="voice-phone-stage" aria-label="Эмулятор телефона">
           <Phone
+            online={driverOnline}
+            onGoOnline={() => setDriverOnline(true)}
             state={state}
             dispatch={dispatch}
             voice={{

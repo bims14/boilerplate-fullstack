@@ -780,7 +780,7 @@
   color: #8da975;
 }
 .voice-command-chips {
-  display: flex;
+  display: none;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 12px;

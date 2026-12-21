@@ -1,3 +1,4 @@
+import { useReducer } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { Phone } from './Phone'
@@ -236,33 +237,61 @@ it('rounds percentages upward to tens without floating point drift', () => {
   expect(quickBidPrices(410)).toEqual([440, 460, 500])
   expect(roundFare(300.00000000001)).toBe(300)
 })
-it('opens the active trip screen with the route, contacts, completion and cancellation controls', () => {
+it('runs all three trip stages, confirms completion and shows the visual passenger rating', () => {
   const initial = initialPhone()
-  const state = phoneReducer(initial, { type: 'accept', id: initial.orders[0].id })
-  const order = state.orders[0]
-  const dispatch = vi.fn()
-  render(<Phone state={state} dispatch={dispatch} />)
-  const trip = within(screen.getByRole('region', { name: `Поездка · заказ #${order.id}` }))
-  expect(screen.queryByRole('navigation', { name: 'Навигация телефона' })).not.toBeInTheDocument()
-  expect(trip.getByRole('link', { name: 'Навигатор' })).toHaveAttribute(
-    'href',
-    `https://yandex.ru/maps/?rtext=${encodeURIComponent(order.from)}~${encodeURIComponent(order.to)}&rtt=auto`,
-  )
-  fireEvent.click(trip.getByRole('button', { name: 'Написать пассажиру' }))
+  const accepted = phoneReducer(initial, { type: 'accept', id: initial.orders[0].id })
+  function Harness() {
+    const [state, dispatch] = useReducer(phoneReducer, accepted)
+    return <Phone state={state} dispatch={dispatch} />
+  }
+  render(<Harness />)
+  expect(screen.getByRole('heading', { name: 'Подача к пассажиру' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Детали заказа' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Написать пассажиру' }))
   expect(screen.getByRole('dialog', { name: 'Сообщение пассажиру' })).toHaveTextContent(
     'недоступны в демо-режиме',
   )
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+  fireEvent.click(screen.getByRole('button', { name: 'Я на месте' }))
+  expect(screen.getByRole('heading', { name: 'Ожидание пассажира' })).toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('5:00')
+  fireEvent.click(screen.getByRole('button', { name: 'Начать поездку' }))
+  expect(screen.getByRole('heading', { name: 'Поездка' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Завершить поездку' }))
+  expect(screen.getByRole('dialog', { name: 'Завершить поездку?' })).toHaveTextContent(
+    `Согласованная цена — ${accepted.orders[0].price} ₽`,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Продолжить' }))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  fireEvent.click(trip.getByRole('button', { name: 'Позвонить пассажиру' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Вернуться к поездке' }))
-  fireEvent.click(trip.getByRole('button', { name: 'Помощь в поездке' }))
-  expect(screen.getByRole('dialog', { name: 'Помощь в поездке' })).toHaveTextContent(order.id)
-  fireEvent.click(screen.getByRole('button', { name: 'Вернуться к поездке' }))
-  fireEvent.click(trip.getByRole('button', { name: 'Завершить поездку' }))
-  expect(dispatch).toHaveBeenLastCalledWith({ type: 'complete' })
-  fireEvent.click(trip.getByRole('button', { name: 'Отменить поездку' }))
-  expect(dispatch).toHaveBeenLastCalledWith({ type: 'cancel-trip', id: order.id })
+  fireEvent.click(screen.getByRole('button', { name: 'Завершить поездку' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Завершить' }))
+  expect(screen.getByRole('dialog', { name: 'Поездка завершена' })).toHaveTextContent('Оцените пассажира')
+  fireEvent.click(screen.getByRole('button', { name: 'Поставить 4 из 5' }))
+  expect(screen.getByRole('button', { name: 'Поставить 4 из 5' })).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(screen.getByRole('button', { name: 'Пропустить' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Меню приложения' })).toHaveFocus()
+})
+
+it('opens the left navigation, closes on Escape and restores focus', () => {
+  const dispatch = vi.fn()
+  render(<Phone state={initialPhone()} dispatch={dispatch} />)
+  const trigger = screen.getByRole('button', { name: 'Меню приложения' })
+  trigger.focus()
+  fireEvent.click(trigger)
+  const menu = screen.getByRole('dialog', { name: 'Меню приложения' })
+  expect(menu).toHaveFocus()
+  expect(within(menu).getByRole('link', { name: 'Настройки' })).toHaveAttribute('href', '#voice-settings')
+  fireEvent.keyDown(menu, { key: 'Escape' })
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(trigger).toHaveFocus()
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('button', { name: 'Заказы' }))
+  expect(dispatch).toHaveBeenLastCalledWith({ type: 'tab', tab: 'feed' })
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('button', { name: 'Закрыть меню' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
 it('keeps the recommended order bound while waiting and closes only the recommendation', () => {

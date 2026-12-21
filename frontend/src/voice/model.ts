@@ -187,7 +187,7 @@ export interface PhoneState {
   lastSpokenOffer?: { id: string; revision: number; price: number }
   contestSpeech?: PhoneLog[]
   notificationIndex?: number
-  phase: 'idle' | 'pickup' | 'trip'
+  phase: 'idle' | 'pickup' | 'waiting' | 'trip'
   until: number
   alerted: string[]
   settings: PhoneSettings
@@ -550,6 +550,8 @@ export type PhoneAction =
   | { type: 'accept' | 'skip'; id: string }
   | { type: 'bid'; id: string; price: number; bidDelayRoll?: number }
   | { type: 'bid-result'; id: string; generation: number; attempt: number; roll: number }
+  | { type: 'arrive'; id: string }
+  | { type: 'start-trip'; id: string }
   | { type: 'complete' }
   | { type: 'cancel-trip'; id: string }
   | { type: 'reset' }
@@ -828,6 +830,17 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
       act(s, a.id, a.type, a.type === 'bid' ? a.price : 0, a.type === 'bid' ? a.bidDelayRoll : undefined),
       a.id,
     )
+  if (a.type === 'arrive' && s.activeId === a.id && s.phase === 'pickup') {
+    s.phase = 'waiting'
+    s.until = s.time + 5 * 60
+    log(s, 'action', 'Водитель на месте. Ожидаем пассажира.', a.id)
+  }
+  if (a.type === 'start-trip' && s.activeId === a.id && s.phase === 'waiting') {
+    const order = s.orders.find((o) => o.id === a.id)!
+    s.phase = 'trip'
+    s.until = s.time + order.tripMin * 60
+    log(s, 'action', 'Поездка началась', a.id)
+  }
   if (a.type === 'complete') finish(s)
   if (a.type === 'cancel-trip' && s.activeId === a.id) {
     const order = s.orders.find((o) => o.id === a.id && o.status === 'accepted')
@@ -847,19 +860,6 @@ export function phoneReducer(state: PhoneState, a: PhoneAction): PhoneState {
       s.modalUntil++
     s.time++
     for (const o of s.orders) if (o.status === 'feed' && o.expires <= s.time) o.status = 'expired'
-    if (s.activeId && s.time >= s.until) {
-      const o = s.orders.find((o) => o.id === s.activeId)!
-      if (s.phase === 'pickup') {
-        s.phase = 'trip'
-        s.until = s.time + o.tripMin * 60
-        log(
-          s,
-          'action',
-          o.market === undefined ? 'Посылка получена, едем к получателю' : 'Поездка началась',
-          o.id,
-        )
-      } else finish(s)
-    }
     if (s.historyFrame !== undefined) {
       const frames = s.scenario?.frames ?? marketReplay
       while (frames[s.historyFrame + 1] && s.time >= frames[s.historyFrame + 1].at)
